@@ -38,6 +38,23 @@ dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-debian_1.0_arm64.de
 d=$(mk nz-test-needs-virtual 1.0 "Depends: libpng16-16, ssh-server, libstdc++6
 "); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/virtual"
 dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-virtual_1.0_arm64.deb" >/dev/null
+# 3c. versioned dependencies on provided names (Debian Policy 7.5).  nz-test-provider
+#     Provides "nz-test-foo (= 2)", an unversioned "nz-test-bar" and "nz-test-old (= 5)";
+#     nz-test-old itself is installed at 1.0, too old on its own, as dpkg allows a provider
+#     to stand in then.  needs-versioned must install through the shim; needs-too-new must be
+#     refused by it (foo (= 2) does not meet foo (>= 3), nor an unversioned Provides a
+#     versioned dependency: nz-test-bar here, dropbear's ssh-server on the firmware).
+d=$(mk nz-test-old 1.0 ""); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/old"
+dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-old_1.0_arm64.deb" >/dev/null
+d=$(mk nz-test-provider 1.0 "Provides: nz-test-foo (= 2), nz-test-bar, nz-test-old (= 5)
+"); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/provider"
+dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-provider_1.0_arm64.deb" >/dev/null
+d=$(mk nz-test-needs-versioned 1.0 "Depends: nz-test-foo (>= 2), nz-test-old (>= 5)
+"); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/versioned"
+dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-versioned_1.0_arm64.deb" >/dev/null
+d=$(mk nz-test-needs-too-new 1.0 "Depends: nz-test-foo (>= 3), nz-test-bar (>= 1), ssh-server (>= 1)
+"); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/too-new"
+dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-too-new_1.0_arm64.deb" >/dev/null
 # 4. big package to make an interrupted unpack reproducible (40 MiB of incompressible data)
 d=$(mk nz-test-big 1.0 ""); mkdir -p "$d/opt/nz-test-big"
 i=0; while [ $i -lt 40 ]; do head -c 1048576 /dev/urandom > "$d/opt/nz-test-big/blob$i"; i=$((i+1)); done

@@ -18,23 +18,32 @@ done
 have() {   # have NAME [OP VERSION]
 	v=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$1" 2>/dev/null)
 	case "$v" in installed\ *)
-		[ -z "$2" ] || dpkg --compare-versions "${v#installed }" "$2" "$3"; return ;;
+		{ [ -z "$2" ] || dpkg --compare-versions "${v#installed }" "$2" "$3"; } && return 0 ;;
 	esac
-	# virtual packages: any installed package that Provides: NAME.  Checked whenever NAME
-	# is not installed itself - dpkg-query also answers "not-installed" with exit status 0
-	# for a name it has only seen in another package's Depends.  Names are compared whole
-	# (no regex: package names contain + and .).
+	# virtual packages: an installed package that Provides: NAME.  Checked whenever NAME is
+	# not installed itself, or is installed at a version that doesn't satisfy (dpkg accepts a
+	# provider then too) - dpkg-query also answers "not-installed" with exit status 0 for a
+	# name it has only seen in another package's Depends.  Names are compared whole (no regex:
+	# package names contain + and .).  A versioned dependency is met only by a versioned
+	# Provides that satisfies it, as dpkg does (Debian Policy 7.5): "foo (= 2)" meets
+	# "foo (>= 2)"; "foo (= 1)" and a plain "foo" do not.
 	dpkg-query -W -f='${db:Status-Status} ${Provides}\n' 2>/dev/null | awk -v n="$1" '
 		$1 == "installed" { sub(/^installed /, ""); k = split($0, a, ",")
-			for (i = 1; i <= k; i++) { p = a[i]; sub(/^ +/, "", p); sub(/[ (].*/, "", p); if (p == n) f = 1 } }
-		END { exit !f }'
+			for (i = 1; i <= k; i++) { p = a[i]; sub(/^ +/, "", p); v = "-"
+				if (match(p, /\(= *[^)]*\)/)) { v = substr(p, RSTART + 1, RLENGTH - 2); sub(/^= */, "", v); sub(/ *$/, "", v) }
+				sub(/[ (].*/, "", p); if (p == n) print v } }' | {
+		while read -r pv; do
+			[ -z "$2" ] && return 0
+			[ "$pv" != - ] && dpkg --compare-versions "$pv" "$2" "$3" && return 0
+		done
+		return 1; }
 }
 unmet() {  # print unmet Depends/Pre-Depends of a .deb
 	dpkg-deb -f "$1" Pre-Depends Depends | sed 's/^[A-Za-z-]*: //' | tr ',' '\n' | while read -r alt; do
 		[ -n "$alt" ] || continue; ok=1
 		echo "$alt" | tr '|' '\n' | { while read -r d; do
 			n=$(echo "$d" | sed 's/[ (:].*//'); op=$(echo "$d" | sed -n 's/.*(\([<>=]*\) *\([^)]*\)).*/\1/p'); ver=$(echo "$d" | sed -n 's/.*(\([<>=]*\) *\([^)]*\)).*/\2/p')
-			case "$op" in "<") op="<<" ;; ">") op=">>" ;; esac
+			case "$op" in "<") op="<=" ;; ">") op=">=" ;; esac   # obsolete forms (Debian Policy 7.1)
 			if have "$n" $op $ver; then ok=0; fi
 		done; [ $ok = 0 ] || echo "$alt"; }
 	done
