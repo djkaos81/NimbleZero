@@ -23,6 +23,7 @@ Commands were renamed from `cz-*` to `nz-*` in rc8; older reports used the `cz-`
 |---|---|---|---|
 | B10 | "Network info" runs as the normal user and cannot query the Wi-Fi daemon, so its Wi-Fi section says "not running". | It reads the link with `iw`, which needs no privileges: SSID, frequency, signal and rate, or "not connected" / "Wi-Fi not started". | hw: a Cardputer Zero running v0.1.0 (not one of the project's units). |
 | B16 | A `wifi.conf` written by hand from `wifi.conf.example` has no `ctrl_interface` line, so `wpa_supplicant` started without a control socket and the Wi-Fi app showed "not connected" while `wlan0` was associated and had an address. | `S45nz-net` adds the line when it is missing. | hw: same device; after a reboot with such a file, `wpa_cli` reports `COMPLETED` and the Wi-Fi app shows the network. |
+| B17 | The Store menu showed "index from" with no date, and "Permission denied" above it: `nz-store-backend` runs as root with umask 077, so the file that records when the index was refreshed (`/data/cache/nz-store/refreshed`) was created readable by root only, and the menu runs as the normal user. | The backend makes that file readable by everyone (mode 644) when it writes it. | hw: a Cardputer Zero running v0.1.0; after a refresh the menu shows "index from 2026-11-23 05:01". |
 
 ## Fixed in rc11, waiting for a hardware test
 
