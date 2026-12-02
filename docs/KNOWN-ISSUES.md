@@ -60,6 +60,7 @@ Measured (hw:unit1):
 | memory in use ~9 s after boot (compat) | 54-59 MB of 464 MB | rc2-rc5 |
 | battery draw, diagnostic page, screen on, CPU idle at 600 MHz, Wi-Fi not associated | 284 mA at 4.04 V = about 1.15 W (fuel gauge, one reading) | rc2 |
 | battery | gauge reports 1750 mAh design capacity | rc2 |
+| battery draw, screen off, Wi-Fi associated: USB controller on / off (driver unbound by hand, as Options > USB off does) | 278 / 185 mA at 4.04 V (-93 mA; 55 s each) | v0.1.0 |
 
 Not yet observed on hardware: microphone, camera capture, IR, USB device mode on a PC,
 the rc6 power-off message (not reported), anything new in rc7.
