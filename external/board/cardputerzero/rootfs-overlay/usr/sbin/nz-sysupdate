@@ -1,0 +1,207 @@
+#!/bin/sh
+# nz-sysupdate - install a new system version into the slot that is not running.
+#
+# The card has two system slots.  Each is a pair of partitions:
+#     slot A: p2 (firmware, kernel)  p5 (system)
+#     slot B: p3                     p6
+# The running slot is never written.  An update is written to the other one and checked
+# by reading it back; then the device restarts ONCE into it ("try").  If that start
+# reaches the end of the start scripts, the slot becomes the default (S97nz-sysupdate).
+# If it does not - no start, a hang, a power cut - the next start is the old system
+# again, because the default was never changed.  The data partition is not touched.
+#
+#   nz-sysupdate status
+#   nz-sysupdate check              ask the update server; prints available=VERSION or uptodate=1
+#   nz-sysupdate download           download the available version, check it, install it
+#   nz-sysupdate install FILE       FILE: nimblezero-update.nzu (tar: manifest, boot.xz, root.xz)
+#   nz-sysupdate restart            restart once into the installed update
+#   nz-sysupdate restart --no-try   make it the default right away (no way back by itself;
+#                                   for testing a firmware without the "try" start)
+#   nz-sysupdate cancel             forget an installed update that was not started yet
+#   nz-sysupdate confirm            (start script) decide after a start: keep or report
+DISK=/dev/mmcblk0
+P1=${DISK}p1
+ST=/data/etc/nz/sysupdate
+die() { echo "nz-sysupdate: $*" >&2; exit 1; }
+get() { sed -n "s/^$1=//p" $ST 2>/dev/null | tail -n1; }
+put() {      # put KEY VALUE ... : rewrite the state file (temporary name, then rename)
+	{ [ -f $ST ] && cat $ST; while [ $# -ge 2 ]; do echo "$1=$2"; shift 2; done; } |
+		awk -F= '{ v[$1] = substr($0, length($1) + 2); if (!($1 in s)) { s[$1] = 1; o[++n] = $1 } }
+			END { for (i = 1; i <= n; i++) if (v[o[i]] != "") print o[i] "=" v[o[i]] }' > $ST.new &&
+		mv $ST.new $ST && sync
+}
+root=$(sed -n 's/.*root=\/dev\/mmcblk0p\([0-9]*\).*/\1/p' /proc/cmdline)
+case "$root" in
+5) cur=2; oth=3; oroot=6; name=A; oname=B ;;
+6) cur=3; oth=2; oroot=5; name=B; oname=A ;;
+*) die "this system was not started from a slot (root=$root)" ;;
+esac
+# Online update.  The device reads a small text file (the index) of its channel:
+#     format=1 / version= / serial= / bytes= / sha256= / url=
+# "stable" for released versions, "dev" for test builds (a version that is not a plain
+# release tag); /data/etc/nz/update-channel overrides.  A version is offered only if its
+# serial number is higher than the running system's.  The update file is downloaded to
+# the data partition, compared with the index's size and SHA-256, and only then installed.
+INDEX_BASE=https://raw.githubusercontent.com/djkaos81/NimbleZero/updates
+ALLOW_1=https://github.com/djkaos81/
+ALLOW_2=https://raw.githubusercontent.com/djkaos81/
+TEST=$(cat /run/nz/sysupdate-test 2>/dev/null)       # tests: a directory with "index" and the file
+DL=/data/cache/sysupdate
+IX=/run/nz/sysupdate.index
+ix() { sed -n "s/^$1=//p" $IX 2>/dev/null | head -n1; }
+channel() {
+	c=$(cat /data/etc/nz/update-channel 2>/dev/null | tr -cd 'a-z0-9')
+	[ -n "$c" ] && { echo "$c"; return; }
+	case "$(version)" in *-g[0-9a-f]*|*dirty*|unknown) echo dev ;; *) echo stable ;; esac
+}
+fetch_index() {
+	u="$INDEX_BASE/$(channel)"; [ -n "$TEST" ] && u="${TEST}index"
+	curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 60 -o $IX.new "$u" 2>/dev/null || { rm -f $IX.new; return 2; }
+	mv $IX.new $IX
+	[ "$(ix format)" = 1 ] || return 3
+	case "$(ix serial)$(ix bytes)" in ''|*[!0-9]*) return 3 ;; esac
+	[ -n "$(ix version)" ] && [ "$(ix sha256 | tr -d 'a-f0-9' | wc -c)" = 1 ] && [ "$(ix sha256 | wc -c)" = 65 ] || return 3
+}
+newer() { [ "$(ix serial)" -gt "$(sed -n 's/^SERIAL=//p' /etc/nz-release | grep '^[0-9][0-9]*$' || echo 0)" ]; }
+slotname() { [ "$1" = 2 ] && echo A || echo B; }
+version() { sed -n 's/^VERSION=//p' /etc/nz-release; }
+
+case "$1" in
+status)
+	echo "running=$name"
+	echo "version=$(version)"
+	d=$(nz-slot get $P1 2>/dev/null) && { set -- $d; echo "default=$(slotname "${1#default=}")"; }
+	grep -qw 'nz.fallback=1' /proc/cmdline && echo "firmware=started from the first partition: autoboot.txt was not followed"
+	t=/proc/device-tree/chosen/bootloader
+	[ -e $t/partition ] && echo "firmware-partition=$(od -A n -t u1 $t/partition | awk '{print $NF}')"
+	[ -e $t/tryboot ] && echo "firmware-tryboot=$(od -A n -t u1 $t/tryboot | awk '{print $NF}')"
+	p=$(get pending)
+	[ -n "$p" ] && echo "pending=$(slotname "$p") $(get pending_version)"
+	[ -n "$(get last)" ] && echo "last=$(get last)"
+	[ -n "$(get other_version)" ] && echo "other-slot=$oname $(get other_version)"
+	exit 0 ;;
+check)
+	fetch_index; rc=$?
+	[ $rc = 2 ] && die "cannot reach the update server (is Wi-Fi connected?)"
+	[ $rc = 0 ] || die "the update server's answer was not understood (a newer system may be needed)"
+	echo "current=$(version)"
+	if newer; then echo "available=$(ix version)"; echo "bytes=$(ix bytes)"; else echo "uptodate=1"; fi
+	exit 0 ;;
+download)
+	[ -z "$(get pending)" ] || die "an update is already installed and waits for a restart"
+	[ -e /run/nz/data-volatile ] && die "storage problem: not installing"
+	fetch_index || die "cannot get the update information (is Wi-Fi connected?)"
+	newer || { echo "This is the latest version."; exit 0; }
+	url=$(ix url); nv=$(ix version); nb=$(ix bytes)
+	if [ -n "$TEST" ]; then url="$TEST${url##*/}"
+	else case "$url" in "$ALLOW_1"*|"$ALLOW_2"*) ;; *) die "refusing a download from an address outside the project: $url" ;; esac
+	fi
+	# battery: not below 15 % unless it is charging
+	for b in /sys/class/power_supply/*; do
+		[ -r "$b/capacity" ] || continue
+		[ "$(cat "$b/capacity")" -ge 15 ] || grep -qi '^charging' "$b/status" 2>/dev/null || die "battery too low ($(cat "$b/capacity") %); connect power first"
+	done
+	mkdir -p $DL
+	f="$DL/$(printf '%s' "$nv" | tr -c 'A-Za-z0-9._-' '_').nzu"
+	for o in $DL/*; do [ "$o" = "$f.part" ] || rm -f "$o"; done          # leftovers of other versions
+	have=$(stat -c %s "$f.part" 2>/dev/null || echo 0)
+	[ "$have" -le "$nb" ] || { rm -f "$f.part"; have=0; }
+	free=$(df -k /data | awk 'END { print $4 }')
+	[ "$free" -gt $(( (nb - have) / 1024 + 16384 )) ] || die "not enough free space on the data partition ($((nb / 1048576)) MB needed)"
+	echo "Downloading $nv ($((nb / 1048576)) MB)..."
+	# each try continues the file (curl's own retries would start it over); a stalled transfer
+	# (under 1 KB/s for 30 s) is ended and continued; eight tries
+	( i=0; until curl -fsSL -C - --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
+			-o "$f.part" "$url" 2>/dev/null; do
+		i=$((i + 1)); [ $i -lt 8 ] || exit 1; sleep 3; done ) &
+	cp=$!; last=-1
+	while kill -0 $cp 2>/dev/null; do
+		sleep 2; pc=$(( $(stat -c %s "$f.part" 2>/dev/null || echo 0) * 100 / nb ))
+		[ $pc != $last ] && [ $((pc % 10)) = 0 ] && { echo "  $pc %"; last=$pc; }
+	done
+	wait $cp || die "the download stopped; start it again to continue where it stopped"
+	[ "$(stat -c %s "$f.part")" = "$nb" ] && [ "$(sha256sum "$f.part" | cut -d' ' -f1)" = "$(ix sha256)" ] ||
+		{ rm -f "$f.part"; die "the downloaded file does not match the published checksum; nothing installed"; }
+	[ "$(tar -xOf "$f.part" manifest 2>/dev/null | sed -n 's/^version=//p')" = "$nv" ] ||
+		{ rm -f "$f.part"; die "the downloaded file is not version $nv; nothing installed"; }
+	mv "$f.part" "$f"
+	"$0" install "$f"; rc=$?
+	rm -f "$f"
+	exit $rc ;;
+install)
+	f=$2
+	[ -f "$f" ] || die "no such file: $f"
+	[ -e /run/nz/data-volatile ] && die "storage problem: not installing"
+	[ -z "$(get pending)" ] || die "an update is already installed and waits for a restart (nz-sysupdate cancel forgets it)"
+	grep -q "^${DISK}p$oth \|^${DISK}p$oroot " /proc/mounts && die "slot $oname is in use"
+	m=/run/nz/sysupdate.manifest
+	tar -xOf "$f" manifest > $m 2>/dev/null || die "not an update file"
+	mf() { sed -n "s/^$1=//p" $m | head -n1; }
+	[ "$(mf format)" = 1 ] || die "update file of an unknown kind (format $(mf format)); a newer system is needed to read it"
+	bb=$(mf boot_bytes); rb=$(mf root_bytes); bs=$(mf boot_sha256); rs=$(mf root_sha256); nv=$(mf version)
+	case "$bb$rb" in ''|*[!0-9]*) die "update file damaged (sizes)" ;; esac
+	[ ${#bs} = 64 ] && [ ${#rs} = 64 ] || die "update file damaged (checksums)"
+	[ "$bb" -le "$(blockdev --getsize64 ${DISK}p$oth)" ] && [ "$rb" -le "$(blockdev --getsize64 ${DISK}p$oroot)" ] ||
+		die "this update does not fit the card's slots"
+	unset -f mf
+	echo "Installing $nv into slot $oname (running: $name, $(version))"
+	put other_version ""
+	# part: write one member of the update file to a partition and read it back
+	part() {   # member device bytes sha256 label
+		echo "Writing $5..."
+		tar -xOf "$f" "$1" | xzcat | dd of="$2" bs=1M iflag=fullblock conv=fsync 2>/dev/null
+		sync; echo 3 > /proc/sys/vm/drop_caches
+		echo "Checking $5..."
+		[ "$(head -c "$3" "$2" | sha256sum | cut -d' ' -f1)" = "$4" ]
+	}
+	part root.xz ${DISK}p$oroot "$rb" "$rs" "system" || die "the system did not arrive intact on the card; nothing was changed for the running system"
+	part boot.xz ${DISK}p$oth "$bb" "$bs" "start files" || die "the start files did not arrive intact on the card; nothing was changed for the running system"
+	# the start files name the system partition of slot A; make them name this slot's
+	mnt=/run/nz/slot; mkdir -p $mnt
+	mount -t vfat -o rw,noatime ${DISK}p$oth $mnt || die "cannot open the start files of slot $oname"
+	ok=1
+	for c in cmdline.txt cmdline-safe.txt; do
+		[ -f $mnt/$c ] || continue
+		sed "s|root=/dev/mmcblk0p[0-9]*|root=/dev/mmcblk0p$oroot|" $mnt/$c > /run/nz/$c.new && cat /run/nz/$c.new > $mnt/$c || ok=0
+	done
+	grep -q "root=/dev/mmcblk0p$oroot " $mnt/cmdline.txt || ok=0
+	# settings of this device that live in config.txt (video memory) go into the new one
+	nz-bootcfg write $mnt/config.txt || ok=0
+	sync; umount $mnt || ok=0
+	[ $ok = 1 ] || die "cannot prepare the start files of slot $oname"
+	nz-slot set $P1 $cur $oth || die "cannot write the slot file"
+	put pending $oth pending_version "$nv" tried "" last ""
+	echo "Installed. Restart to start $nv (nz-sysupdate restart)."
+	;;
+restart)
+	p=$(get pending); [ -n "$p" ] || die "no update is installed"
+	if [ "$2" = --no-try ]; then
+		nz-slot set $P1 $p $cur || die "cannot write the slot file"
+		put tried 1
+		sync; exec reboot
+	fi
+	put tried 1
+	: > /run/nz/tryboot          # rcK ends with "nz-slot tryboot" when this exists
+	sync; exec reboot ;;
+cancel)
+	[ -n "$(get pending)" ] || die "no update is installed"
+	nz-slot set $P1 $cur $oth
+	put pending "" pending_version "" tried ""
+	echo "Forgotten. The running system stays." ;;
+confirm)
+	p=$(get pending); [ -n "$p" ] || exit 0
+	if [ "$p" = "$cur" ]; then
+		# the update is running and got this far: it becomes the default
+		nz-slot set $P1 $cur $oth || { echo "nz-sysupdate: cannot write the slot file" > /dev/kmsg; exit 1; }
+		put pending "" pending_version "" tried "" last "ok: $(version) started $(date -u +%Y-%m-%dT%H:%MZ)" other_version ""
+		echo "nz-sysupdate: update confirmed, slot $name is the default now" > /dev/kmsg
+		: > /run/nz/sysupdate-confirmed
+	elif [ "$(get tried)" = 1 ]; then
+		# a restart into the update was asked for, and the old system is running again
+		nz-slot set $P1 $cur $oth
+		put pending "" pending_version "" tried "" last "failed: $(get pending_version) did not start; still on $(version)"
+		echo "nz-sysupdate: the update did not start; the previous system is running" > /dev/kmsg
+		: > /run/nz/sysupdate-failed
+	fi ;;
+*) die "status | check | download | install FILE | restart [--no-try] | cancel" ;;
+esac

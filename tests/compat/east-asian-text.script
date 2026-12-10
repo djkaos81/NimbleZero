@@ -1,0 +1,44 @@
+# dev18: Options > East Asian text, and Unicode text on the screens (tests/qemu-boot.py).
+# The emulated USB keyboard loses the first key after a pause, hence the extra Shift presses.
+the system font is installed and readable by zero :: ls -l /usr/share/nz/fonts/nz-8.nzf && su zero -s /bin/sh -c 'head -c 4 /usr/share/nz/fonts/nz-8.nzf' | grep -qx NZF1
+the default form is Japanese :: nz-admin status | grep -x 'east-asian-text=ja'
+@key shift shift
+@key o
+@sleep 7
+Options is open :: pgrep -f 'nz-pick.*Options'
+@key shift
+@key x x x x
+@sleep 2
+@shot ea-1-options-row
+@key shift
+@key ret
+@sleep 3
+@shot ea-2-choices
+the four forms are offered, Japanese marked :: pgrep -f 'nz-pick -s 1 East Asian text'
+@key shift
+@key x
+@key ret
+@sleep 4
+@shot ea-3-options-after
+Simplified Chinese is saved, world-readable :: nz-admin status | grep -x 'east-asian-text=zh-hans' && ls -l /data/etc/nz/east-asian-text | grep -q '^-rw-r--r--' && su zero -s /bin/sh -c 'cat /data/etc/nz/east-asian-text' | grep -qx zh-hans
+a bad value is refused :: ! nz-admin set east-asian-text xx 2>/dev/null && nz-admin status | grep -x 'east-asian-text=zh-hans'
+@key shift
+@key esc
+@sleep 3
+@shot ea-4-launcher-after
+# the font test's last page: the key symbols (Font test is the 3rd entry of the launcher)
+the font test is shown in the launcher for this test (hidden since dev24) :: mkdir -p /home/zero/.local/share/applications && sed '/^NoDisplay/d' /usr/share/applications/nz-fonttest.desktop > /home/zero/.local/share/applications/nz-fonttest-shown.desktop && chown -R zero /home/zero/.local && killall nz-launcher; sleep 2; pkill -f 'getty -L tty1'; sleep 6; pidof nz-launcher
+@key shift shift
+@key z z z r
+@key x x
+@sleep 1
+@key ret
+@sleep 4
+the font test runs :: pgrep -x nz-fonttest
+@key shift
+@key c c c c
+@sleep 2
+@shot ea-5-key-symbols
+@key shift
+@key esc
+@sleep 2

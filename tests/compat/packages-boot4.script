@@ -1,0 +1,4 @@
+# Fourth start with the file nz-no-packages on the boot partition: the system as flashed.
+U1 safe start: no package layer, packages not visible, nothing lost :: cat /run/nz/packages-state; grep -c nz-packages /proc/mounts; command -v pactl; ls /data/packages/usr/upper/bin | head -3; [ "$(cat /run/nz/packages-state)" = off-marker ] && ! command -v pactl && [ -e /data/packages/usr/upper/bin/pulseaudio ]
+U2 nothing can be installed or removed in a safe start :: dpkg -r kanstl 2>&1 | tail -n1; dpkg -r kanstl 2>&1 | grep -q 'safe start'
+U3 the launcher runs :: pidof nz-launcher

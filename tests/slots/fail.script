@@ -1,0 +1,22 @@
+# Updates that go wrong.
+the update file is on a USB drive :: mkdir -p /mnt && mount -o ro /dev/sda /mnt
+a file that is not an update is refused :: echo hello > /tmp/x.nzu; ! nz-sysupdate install /tmp/x.nzu
+a cut-off update file is refused; the running system is untouched :: head -c 20000000 /mnt/update.nzu > /data/cache/cut.nzu; nz-sysupdate install /data/cache/cut.nzu; r=$?; rm -f /data/cache/cut.nzu; nz-sysupdate status; [ $r != 0 ] && ! nz-sysupdate status | grep -q pending && nz-slot get /dev/mmcblk0p1 | grep 'default=2 try=3'
+an update file with one changed byte is caught by the check after writing :: cp /mnt/update.nzu /data/cache/bad.nzu && printf X | dd of=/data/cache/bad.nzu bs=1 seek=21000000 conv=notrunc 2>/dev/null; nz-sysupdate install /data/cache/bad.nzu; r=$?; rm -f /data/cache/bad.nzu; [ $r != 0 ] && ! nz-sysupdate status | grep -q pending && nz-slot get /dev/mmcblk0p1 | grep 'default=2 try=3'
+@expect-slot 2
+@hardoff-during 25 :: nz-sysupdate install /mnt/update.nzu
+power cut while the update was being written: slot A starts, nothing waits :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=A' && ! nz-sysupdate status | grep -q pending
+install again :: mkdir -p /mnt && mount -o ro /dev/sda /mnt && nz-sysupdate install /mnt/update.nzu
+@expect-slot 2
+@hardoff
+power cut after installing, before the restart: slot A, the update still waits :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=A' && nz-sysupdate status | grep -q '^pending=B'
+the new system is damaged behind our back (so that it cannot start) :: dd if=/dev/zero of=/dev/mmcblk0p6 bs=1M count=16 conv=fsync 2>&1 | tail -n1
+@expect-slot 3
+@expect-no-start
+@restart nz-sysupdate restart
+@expect-slot 2
+the old system is running again and says so :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=A' && nz-sysupdate status | grep -q '^last=failed' && ! nz-sysupdate status | grep -q pending && ls /run/nz/sysupdate-failed && nz-slot get /dev/mmcblk0p1 | grep 'default=2 try=3'
+cancel: an installed update is forgotten :: mkdir -p /mnt && mount -o ro /dev/sda /mnt && nz-sysupdate install /mnt/update.nzu && nz-sysupdate cancel && ! nz-sysupdate status | grep -q pending
+@expect-slot 2
+@restart reboot
+still slot A :: nz-sysupdate status | grep '^running=A'

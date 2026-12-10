@@ -14,12 +14,17 @@ find "${TARGET_DIR}/lib/modules/${KVER}/kernel/drivers/iio" \
 	echo "NAME=\"NimbleZero\""
 	echo "VARIANT=${NZ_VARIANT:-$(basename "${BR2_CONFIG%/.config}")}"
 	echo "VERSION=$(git -C "${BR2_EXTERNAL_NZ_PATH}" describe --tags --always --dirty 2>/dev/null || echo unknown)"
+	# counts up with every commit: the system update offers a version only if its number is higher
+	echo "SERIAL=$(git -C "${BR2_EXTERNAL_NZ_PATH}" rev-list --count HEAD 2>/dev/null || echo 0)"
 	echo "BUILDROOT=${BR2_VERSION_FULL:-unknown}"
 	echo "KERNEL=${KVER}"
+	echo "PACKAGES=$(. "${BR2_EXTERNAL_NZ_PATH}/../versions.env"; echo "${NZ_PKGSET}")"
 	echo "BUILD_DATE=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%dT%H:%M:%SZ)"
 } > "${TARGET_DIR}/etc/nz-release"
 
 mkdir -p "${TARGET_DIR}/boot" "${TARGET_DIR}/data"
+# what config.txt says before any setting of the device is added (nz-bootcfg default)
+install -D -m 0644 "$(dirname "$0")/config.txt" "${TARGET_DIR}/usr/share/nz/config-default.txt"
 # boot partition: read-only unless a script needs to write a log (same for every init system)
 sed -i '/[[:space:]]\/boot[[:space:]]/d' "${TARGET_DIR}/etc/fstab"
 echo '/dev/mmcblk0p1	/boot		vfat	ro,noatime,nofail	0	0' >> "${TARGET_DIR}/etc/fstab"
@@ -39,6 +44,9 @@ fi
 # BusyBox-init images: no cron (nothing is scheduled; it would wake the CPU every
 # minute) and log to /var/log/messages, which is in RAM
 rm -f "${TARGET_DIR}/etc/init.d/S50crond"
+# Phase 4 packages bring daemons that apps start themselves when they need them
+# (dnsmasq for a hotspot, lldpd for neighbour discovery); they do not run at boot.
+rm -f "${TARGET_DIR}/etc/init.d/S80dnsmasq" "${TARGET_DIR}/etc/init.d/S60lldpd"
 if [ -e "${TARGET_DIR}/etc/init.d/S01syslogd" ]; then
 	mkdir -p "${TARGET_DIR}/etc/default"
 	# /var/log is in RAM; keep at most two 256 KB files (this BusyBox has no ring-buffer mode)
@@ -56,6 +64,10 @@ EOF
 	sed -i '/nz-halt-msg/d' "${TARGET_DIR}/etc/inittab"      # rc3-rc5 hook, removed
 	rm -f "${TARGET_DIR}/usr/bin/nz-halt-msg"
 fi
+
+# A PulseAudio client must never start a private second service next to the system one
+# (done here, not in post-fakeroot.sh: the client library package takes this file).
+[ -f "${TARGET_DIR}/etc/pulse/client.conf" ] && sed -i 's/^; *autospawn *=.*/autospawn = no/' "${TARGET_DIR}/etc/pulse/client.conf"
 
 # dpkg-enabled images: register the firmware runtime and protect it (nz-compat)
 if [ -x "${TARGET_DIR}/usr/bin/dpkg" ]; then
@@ -136,3 +148,8 @@ if [ -d "${TARGET_DIR}/usr/share/fonts/dejavu" ]; then
 	mkdir -p "${TARGET_DIR}/usr/share/fonts/truetype"
 	ln -snf ../dejavu "${TARGET_DIR}/usr/share/fonts/truetype/dejavu"
 fi
+
+# A few Python packages install manual pages to /share (a wrong prefix). Nothing belongs
+# at the top of the filesystem besides the standard directories, and the package layer
+# cannot put files there.
+rm -rf "${TARGET_DIR}/share"

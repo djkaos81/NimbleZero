@@ -1,0 +1,9 @@
+# A device on dev24 takes the dev25 update file; afterwards the published nz-lib-libgme
+# (0.2.6), which dev24 refused (B25), installs and plays.
+# Card: the dev24 image; drive: dev25's update.nzu and the /gme/ files of libgme.script.
+dev24 runs from slot A and refuses the package :: nz-sysupdate status | grep '^running=A' && grep -q 'g4577d77' /etc/nz-release && modprobe usb-storage && sleep 6 && mkdir -p /mnt && mount -o ro /dev/sda /mnt && ! dpkg -i /mnt/gme/nz-lib-libgme_0.2.6_arm64.deb 2>&1 | tee /tmp/r | grep -q x; grep -q 'nz guard' /tmp/r
+install the update :: nz-sysupdate install /mnt/update.nzu
+@expect-slot 3
+@restart nz-sysupdate restart
+the new version runs from slot B, confirmed; its Store is 0.2.4 :: nz-sysupdate status | grep -q '^running=B' && nz-sysupdate status | grep -q '^last=ok' && grep -q 'g4d68ce8' /etc/nz-release && cat /usr/lib/nz/store-version | grep -x 0.2.4
+the package installs now and libgme plays a YM2151 :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && dpkg -i /mnt/gme/nz-lib-libgme_0.2.6_arm64.deb 2>&1 | tail -n 2 && cp /mnt/gme/gmetest /tmp/ && /tmp/gmetest /mnt/gme/ym2151.vgm

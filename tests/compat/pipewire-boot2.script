@@ -1,0 +1,2 @@
+# Second start: PipeWire from the package starts by itself.
+X1 PipeWire runs after a restart without anyone starting it :: sleep 5; ps -eo user,args | grep -E '[p]ipewire|[w]ireplumber'; su -s /bin/sh zero -c 'pactl info' | grep 'Server Name'; su -s /bin/sh zero -c 'pactl info' | grep -q PipeWire

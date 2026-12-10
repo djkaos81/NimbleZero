@@ -1,0 +1,11 @@
+#!/bin/sh
+# After a system update: this start reached the end of the start scripts, so the new
+# system is kept; or the old system is running again and the update is reported as failed.
+# See nz-sysupdate.
+case "$1" in
+start)
+	nz-sysupdate confirm
+	if [ -e /run/nz/sysupdate-failed ]; then
+		echo "The system update did not start. The previous version is running." > /dev/tty1 2>/dev/null
+	fi ;;
+esac

@@ -1,0 +1,51 @@
+# Phase 4 subsystems from the package set (tests/qemu-boot.py; fixture disk from
+# tests/compat/make-fixtures4.sh: /deps and /apps of the new set, /m5 with M5Stack's index
+# and the .deb files of a few apps that need the new packages).
+# The emulator has no Bluetooth radio, camera, radio receiver or GPIO chip of the device:
+# this shows that the programs install, start and find their libraries, nothing about
+# the hardware.
+K1 the image claims no Python package whose files were cut out (byte-code caches once made picamera2 and gi look present) :: [ -z "$(find /usr/lib/python3*/site-packages -name __pycache__ -path '*picamera2*' -o -name __pycache__ -path '*/gi/*')" ] && ! grep -A4 '^Package: python3-picamera2$' /var/lib/dpkg/status | grep -q 'Buildroot firmware' && ! grep -A4 '^Package: python3-gi$' /var/lib/dpkg/status | grep -q 'Buildroot firmware' && ! python3 -c 'import picamera2; picamera2.Picamera2' 2>/dev/null
+K0 the camera's buffer heaps belong to the video group (libcamera as zero) :: ls -l /dev/dma_heap/; [ -z "$(find /dev/dma_heap -mindepth 1 ! -group video)" ] && [ -n "$(ls /dev/dma_heap)" ] && su -s /bin/sh zero -c 'for h in /dev/dma_heap/*; do [ -r "$h" ] && [ -w "$h" ] || exit 1; done'
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh; ls /mnt/deps | wc -l
+# ---- Bluetooth ----
+P1 without BlueZ: Services says so and switching on is refused :: nz-admin status | grep bluetooth; nz-admin bluetooth on; echo "rc $?"; nz-admin status | grep -x 'bluetooth-service=no' && ! nz-admin bluetooth on 2>/dev/null
+P2 BlueZ installs with D-Bus; both services start :: nz-admin store install nz-bluez 2>&1 | tail -n 2; sleep 4; dpkg-query -W -f='${Package} ${db:Status-Status}\n' nz-bluez nz-lib-dbus; ps -eo user,args | grep -E '[d]bus-daemon|[b]luetoothd'; [ "$(dpkg-query -W -f='${db:Status-Status}' nz-bluez)" = installed ] && pgrep -x dbus-daemon >/dev/null && pgrep -x bluetoothd >/dev/null
+P3 bluetoothctl reaches the service (no radio in the emulator) :: timeout 10 bluetoothctl --version; timeout 10 bluetoothctl list; echo "rc $?"; timeout 10 bluetoothctl show 2>&1 | head -n 2; nz-admin status | grep -x 'bluetooth-service=yes'
+P4 Bluetooth off stops the service and stays off; on starts it again :: nz-admin bluetooth off; sleep 2; pgrep -x bluetoothd; /etc/init.d/S40bluetoothd start; sleep 2; ! pgrep -x bluetoothd >/dev/null && nz-admin status | grep -x 'bluetooth=off' && nz-admin bluetooth on && sleep 3 && pgrep -x bluetoothd >/dev/null
+# ---- Options > Connections shows Bluetooth (row 4) ----
+@key shift shift
+@key z z z r
+@key o
+@sleep 7
+@key shift
+@sleep 1
+@key tab
+@sleep 6
+Options > Connections is open :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|2|.*Options'
+@key shift
+@key x x x
+@sleep 2
+@shot phase4-services-bluetooth
+@key shift
+@key ret
+@sleep 4
+@shot phase4-bluetooth-off
+Enter on the Bluetooth row switched it off :: nz-admin status | grep -x 'bluetooth=off'; ! pgrep -x bluetoothd >/dev/null
+@key shift
+@key esc
+@sleep 2
+Bluetooth back on :: nz-admin bluetooth on; sleep 3; pgrep -x bluetoothd
+P5 Python: bleak, dbus and gi import :: nz-admin store install nz-python3-bleak 2>&1 | tail -n 1; nz-admin store install nz-python3-dbus 2>&1 | tail -n 1; python3 -c 'import bleak, dbus, gi; from importlib.metadata import version; print("bleak", version("bleak"), "dbus", dbus.__version__, "gi", gi.__version__)'
+# ---- Camera ----
+P6 libcamera 0.8 and its tools :: nz-admin store install nz-rpicam-apps 2>&1 | tail -n 1; ls /usr/lib/libcamera.so.0.8* /usr/lib/libcamera/ipa/; cam --list 2>&1 | tail -n 3; rpicam-hello --version 2>&1 | head -n 3; rpicam-still --version >/dev/null 2>&1 && [ -e /usr/lib/libcamera.so.0.8 ]
+P7 picamera2 and OpenCV import :: nz-admin store install nz-python3-picamera2 2>&1 | tail -n 1; nz-admin store install nz-opencv 2>&1 | tail -n 1; python3 -c 'import picamera2, libcamera, cv2, numpy; print("picamera2 ok", "cv2", cv2.__version__)'
+# ---- Media and radio ----
+P8 mpv plays a generated sound to nowhere; GStreamer has its playback and libav plugins :: nz-admin store install nz-mpv 2>&1 | tail -n 1; nz-admin store install nz-gstreamer 2>&1 | tail -n 1; mpv --version | head -n 1; timeout 20 mpv --no-video --ao=null --length=1 'av://lavfi:sine=frequency=440:duration=2'; echo "rc $?"; gst-inspect-1.0 playbin | head -n 3; gst-inspect-1.0 avdec_h264 | head -n 3; gst-launch-1.0 -q audiotestsrc num-buffers=20 ! audioconvert ! fakesink; echo "gst rc $?"; gst-inspect-1.0 playbin >/dev/null && gst-inspect-1.0 avdec_h264 >/dev/null
+P9 radio tools start (no receiver attached) :: nz-admin store install nz-rtl-sdr 2>&1 | tail -n 1; nz-admin store install nz-hackrf 2>&1 | tail -n 1; timeout 5 rtl_test 2>&1 | head -n 2; rtl_433 -V 2>&1 | head -n 1; hackrf_info 2>&1 | head -n 2; command -v rtl_sdr rtl_433 hackrf_info
+# ---- Network tools ----
+P10 tcpdump, nmap, nft and tshark work on the loopback interface :: nz-admin store install nz-network-tools 2>&1 | tail -n 1; nz-admin store install nz-wireshark 2>&1 | tail -n 1; timeout 6 tcpdump -i lo -c 2 icmp & sleep 2; ping -c 2 127.0.0.1 >/dev/null; wait; nmap -sT -p 22 127.0.0.1 | grep -E '^22/'; nft add table inet nztest && nft list tables && nft delete table inet nztest; tshark -v | head -n 1; nft list tables >/dev/null && tshark -v >/dev/null
+P11 dnsmasq and lldpd do not start at boot :: ls /etc/init.d/ | grep -E 'dnsmasq|lldpd'; ! ls /etc/init.d/ | grep -q -E 'dnsmasq|lldpd'
+P12 GPIO library and Python modules import; the tools run :: nz-admin store install nz-gpio 2>&1 | tail -n 1; gpiodetect; echo "rc $?"; python3 -c 'import gpiod, gpiozero; print("gpiod", gpiod.__version__, "gpiozero ok")'
+# ---- M5Stack apps that need the new packages ----
+P13 M5Stack apps that need phase 4 packages install from M5Stack's index :: : > /tmp/m5.st; for a in $(ls /mnt/m5/*.deb | sed 's|.*/||; s|_.*||' | sort -u); do nz-admin store install "$a" > /tmp/i.$a 2>&1 || tail -n 2 /tmp/i.$a; echo "$a $(dpkg-query -W -f='${db:Status-Status}' "$a" 2>/dev/null)" | tee -a /tmp/m5.st; done; [ -s /tmp/m5.st ] && ! grep -v ' installed$' /tmp/m5.st
+P14 nothing was left half-installed :: dpkg -l | grep -v -E '^([ih]i|Desired|\||\+)' | head; [ -z "$(dpkg -l | grep -v -E '^([ih]i|Desired|\||\+)')" ]

@@ -1,0 +1,31 @@
+# Options > Video memory on the emulated screen (tests/qemu-boot.py).  The emulated USB
+# keyboard loses the first key after a pause, hence the extra Shift presses.
+@key shift shift
+@key o
+@sleep 7
+Options is open :: pgrep -f 'nz-pick.*Options'
+@key shift
+@key x
+@key x
+@key x
+@key x
+@key x
+@key x
+@sleep 2
+@shot vm-1-options-row
+@key shift
+@key ret
+@sleep 3
+@shot vm-2-choices
+the three choices are offered, the current one (64 MB) marked :: pgrep -f 'nz-pick -s 2 Video memory'
+@key shift
+@key x
+@key ret
+@sleep 5
+@shot vm-3-restart
+a restart is offered; 128 MB is saved and in the slot's config.txt :: ( pgrep -f 'nz-pick.*Video memory: 128 MB' && nz-admin status | grep '^video-memory=128$' && mkdir -p /tmp/s && mount -t vfat -o ro /dev/mmcblk0p2 /tmp/s && grep '^gpu_mem=' /tmp/s/config.txt | tail -n 1 | grep -qx 'gpu_mem=128'; r=$?; umount /tmp/s; exit $r )
+@key shift
+@key esc
+@sleep 3
+@shot vm-4-options-after
+back in Options :: pgrep -f 'nz-pick.*Options'

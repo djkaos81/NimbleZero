@@ -1,8 +1,30 @@
-image boot.vfat {
+# Card layout (see docs/SYSTEM-UPDATE.md):
+#   p1 FAT  NZBOOT   bootcode.bin, autoboot.txt (which slot starts), files the user may
+#                    put there (wifi.conf, nz-* markers), boot logs
+#   p2 FAT  NZSLOTA  firmware, configuration, kernel, device trees of system slot A
+#   p3 FAT  NZSLOTB  the same for slot B (empty in the image)
+#   p4 extended
+#     p5 ext4  system A (read-only)
+#     p6 ext4  system B (empty in the image)
+#     p7       data: shipped unformatted (type DA); the first start grows it to the end
+#              of the card, formats it and sets type 83 (S12nz-data)
+image common.vfat {
 	vfat {
 		label = "NZBOOT"
+		file cmdline.txt { image = "cmdline-fallback.txt" }
+		file config.txt { image = "config-fallback.txt" }
 		files = {
-#BOOT_FILES#
+#COMMON_FILES#
+		}
+	}
+	size = 64M
+}
+
+image slot.vfat {
+	vfat {
+		label = "NZSLOT"
+		files = {
+#SLOT_FILES#
 		}
 	}
 	size = 64M
@@ -11,24 +33,44 @@ image boot.vfat {
 image sdcard.img {
 	hdimage {
 		partition-table-type = "mbr"
+		extended-partition = 4
 	}
 
 	partition boot {
 		partition-type = 0xC
 		bootable = "true"
-		image = "boot.vfat"
+		image = "common.vfat"
 		offset = 4M
 	}
 
-	partition rootfs {
-		partition-type = 0x83
-		image = "rootfs.ext4"
+	partition slota {
+		partition-type = 0xC
+		image = "slot.vfat"
 	}
 
-	# Persistent data: shipped unformatted (type DA); the first boot grows it to the end of
-	# the card, formats it and sets type 83 (S12nz-data).
+	partition slotb {
+		partition-type = 0xC
+		size = 64M
+	}
+
+	partition systema {
+		partition-type = 0x83
+		image = "rootfs.ext4"
+		# explicit offsets: a logical partition has its table entry in the sector before
+		# it; without them the partitions would start one sector off the 1 MiB grid
+		offset = 197M
+		size = 384M
+	}
+
+	partition systemb {
+		partition-type = 0x83
+		offset = 582M
+		size = 384M
+	}
+
 	partition data {
 		partition-type = 0xDA
+		offset = 967M
 		image = "data.img"
 	}
 }

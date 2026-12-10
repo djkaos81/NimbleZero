@@ -1,0 +1,11 @@
+# Installed packages across a system update (drives: fixture repositories, update file).
+find the two drives :: modprobe usb-storage; sleep 6; mkdir -p /mnt /tmp/u; for d in /dev/sda /dev/sdb; do mount -o ro $d /tmp/u 2>/dev/null || continue; if [ -e /tmp/u/update.nzu ]; then echo $d > /tmp/updrive; else echo $d > /tmp/fixdrive; fi; umount /tmp/u; done; mount -o ro $(cat /tmp/fixdrive) /mnt && mount -o ro $(cat /tmp/updrive) /tmp/u && ls /mnt/deps | wc -l
+install an app with its dependencies (Python) and a sound service :: echo 'file:///mnt/' > /run/nz/store-test; nz-store-backend refresh >/dev/null; nz-admin store install nz-hello 2>&1 | tail -n 2; nz-admin store install nz-pipewire 2>&1 | tail -n 1; nz-hello && pactl info | grep -i 'server name'
+a setting of the user's :: nz-admin set screen-off 300 && nz-admin set timezone Europe/Berlin && cat /etc/nz-release | head -3
+install the system update :: nz-sysupdate install /tmp/u/update.nzu
+@expect-slot 3
+@restart nz-sysupdate restart
+the new version runs from slot B :: nz-sysupdate status; cat /etc/nz-release | sed -n 3p; nz-sysupdate status | grep -q '^running=B' && nz-sysupdate status | grep -q '^last=ok'
+packages were checked against the new system and are in use :: cat /run/nz/packages-state; ls /run/nz/packages-rebased; dmesg | grep 'packages:'; [ "$(cat /run/nz/packages-state)" = on ] && nz-hello && dpkg -l nz-python3 nz-pipewire | grep -c '^ii'
+the sound service from the package started; settings kept :: sleep 5; pactl info | grep -i 'server name' && nz-admin status | grep -E 'screen-off=300|timezone=Europe/Berlin' | wc -l | grep -q 2
+the Store still works on the new system :: mkdir -p /mnt; for d in /dev/sda /dev/sdb; do mount -o ro $d /mnt 2>/dev/null && { [ -d /mnt/deps ] && break; umount /mnt; }; done; echo 'file:///mnt/' > /run/nz/store-test; nz-store-backend refresh >/dev/null; nz-admin store install nz-snake 2>&1 | tail -n 1; nz-admin store remove nz-hello 2>&1 | tail -n1; dpkg -l nz-snake | grep -c '^ii'

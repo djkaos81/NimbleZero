@@ -1,0 +1,8 @@
+# Read by /etc/init.d/S40bluetoothd (package nz-bluez).  NimbleZero: the service does not
+# start while Bluetooth is switched off in Services (nz-admin bluetooth off).
+BLUETOOTHD_ARGS="-n"
+if [ "$1" = start ] || [ "$1" = restart ]; then
+	. /usr/lib/nz/bluetooth.sh
+	bt_wanted || { echo "Bluetooth is switched off (Options > Connections)"; exit 0; }
+	bt_rfkill 0
+fi

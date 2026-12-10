@@ -44,11 +44,13 @@ O3 boot log switched off from the menu :: cat /data/etc/nz/bootlog; [ "$(cat /da
 @key ret
 @sleep 3
 O4 and on again (it stays on by default in this release) :: cat /data/etc/nz/bootlog; [ "$(cat /data/etc/nz/bootlog)" = on ]
-# ---- Services: SSH off and on ----
-@key x x ret
+# ---- Options > Services (Tab twice): SSH off and on ----
+@key tab
+@sleep 2
+@key tab
 @sleep 3
 @shot services-menu
-S1 Services opened from Options; SSH is running :: ps ax | grep -c '[n]z-services'; /etc/init.d/S50dropbear status
+S1 the Services tab of Options; SSH is running :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|3|'; /etc/init.d/S50dropbear status
 @key ret
 @sleep 4
 S2 Enter on "SSH server" stops it and records the choice :: cat /data/etc/nz/ssh; ! /etc/init.d/S50dropbear status && [ "$(cat /data/etc/nz/ssh)" = off ]
@@ -68,7 +70,7 @@ S4 Esc twice returns to the launcher :: ! pidof nz-pick >/dev/null && ! ps ax | 
 # ---- Store ----
 T1 app index downloaded and reduced to the newest version of each app (fixture: the real index, saved 2026-11-18) :: mkdir -p /run/nz; printf 'file:///mnt/pool/\nfile:///mnt/Packages\n' > /run/nz/store-test; nz-store-backend refresh && wc -l < /data/cache/nz-store/catalogue.tsv && [ "$(awk -F'\037' '{print $1}' /data/cache/nz-store/catalogue.tsv | sort | uniq -d | wc -l)" = 0 ]
 T2 Store list as user zero: official apps, installable apps, and apps that need software this OS lacks :: su -s /bin/sh zero -c 'HOME=/home/zero nz-store --list' > /tmp/store.list; grep -c . /tmp/store.list; grep '^head' /tmp/store.list | cut -f2; grep -c "^index	kanstl" /tmp/store.list; grep "^index	cardrouter" /tmp/store.list | cut -f3-5; grep -q "^official	applaunch" /tmp/store.list && grep -q "^index	kanstl" /tmp/store.list && grep -q "^index	airfiles	airfiles	0" /tmp/store.list && grep "^index	cardrouter" /tmp/store.list | grep -q 'needs: network-manager'
-T3 names of the index apps this image can install :: awk -F'\t' '/^head/{h=$2} $1=="index" && h ~ /Can be/{printf "%s ", $2}' /tmp/store.list; echo; awk -F'\t' '$1=="index" && $4=="needs more"{n++} END{print n " need more software"}' /tmp/store.list
+T3 names of the index apps this image can install :: awk -F'\t' '/^head/{h=$2} $1=="index" && h ~ /Can be/{printf "%s ", $2}' /tmp/store.list; echo; awk -F'\t' '/^head/{h=$2} $1=="index" && h ~ /Not available/{n++} END{print n " need more software"}' /tmp/store.list
 T4 a small index (three apps) for the keyboard-driven part :: awk 'BEGIN{RS="";ORS="\n\n"} /^Package: (kanstl|esp32c5-spectrum|airfiles)\n/' /mnt/Packages > /tmp/Packages.small; grep -c '^Package:' /tmp/Packages.small; printf 'file:///mnt/pool/\nfile:///tmp/Packages.small\n' > /run/nz/store-test; nz-store-backend refresh; printf '[Desktop Entry]\nType=Application\nName=AAA Store\nExec=nz-store\nTerminal=true\n' > /home/zero/.local/share/applications/aaa.desktop; awk -F'\037' '{printf "%s/%s ", $1, $2}' /data/cache/nz-store/catalogue.tsv
 @key shift
 @key z z z r ret

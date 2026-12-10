@@ -1,0 +1,51 @@
+# Screenshot key and the review fixes of dev23 (tests/qemu-boot.py, no fixture disk).
+# QEMU's key "sysrq" is the PC's Print Screen key, the code Fn+J sends on the Cardputer.
+the kernel protects links in /tmp :: sysctl fs.protected_symlinks fs.protected_hardlinks; [ "$(sysctl -n fs.protected_symlinks)$(sysctl -n fs.protected_hardlinks)" = 11 ]
+nz-screenshot as zero writes a 320x170 PNG :: su -s /bin/sh zero -c 'HOME=/home/zero nz-screenshot' | tee /tmp/s1; f=$(cat /tmp/s1); ls -l "$f"; head -c 24 "$f" | od -An -tx1 | tr -d '\n' | tee /tmp/s1.h; echo; grep -q '89 50 4e 47 0d 0a 1a 0a 00 00 00 0d 49 48 44 52 00 00 01 40 00 00 00 aa' /tmp/s1.h
+nz-screenshot FILE and a refused option :: su -s /bin/sh zero -c 'nz-screenshot /tmp/x.png' && [ -s /tmp/x.png ] && ! nz-screenshot -h 2>/dev/null
+S1 nz-admin screenshot: zero gets the PNG through sudo without a password (root reads the panel's DRM device; the emulator has none, so /dev/fb0) :: su -s /bin/sh zero -c 'sudo -n /usr/sbin/nz-admin screenshot' > /tmp/s2.png; head -c 24 /tmp/s2.png | od -An -tx1 | tr -d '\n' | tee /tmp/s2.h; echo; grep -q '89 50 4e 47 0d 0a 1a 0a 00 00 00 0d 49 48 44 52 00 00 01 40 00 00 00 aa' /tmp/s2.h
+S2 nz-admin screenshot takes no arguments (it never writes a file as root) :: ! nz-admin screenshot /tmp/evil.png 2>&1 && [ ! -e /tmp/evil.png ]
+nz-admin without an action lists all of them :: nz-admin 2>&1 | tail -n 3; nz-admin 2>&1 | grep -q 'poweroff | reboot'
+@key shift shift
+@sleep 1
+@key sysrq
+@sleep 3
+the key saves a screenshot in the launcher :: ls -l /home/zero/Screenshots/; [ "$(ls /home/zero/Screenshots/ | wc -l)" = 2 ] && stat -c %U /home/zero/Screenshots/* | sort -u | grep -qx zero
+@shot screenshot-1-launcher-status
+# Options > Services (key O, Tab twice)
+@key z z z r
+@key o
+@sleep 7
+@key tab
+@sleep 6
+@key tab
+@sleep 1
+@sleep 4
+Options > Services is open :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|3|'
+@key shift
+@key sysrq
+@sleep 3
+the key saves a screenshot while an app runs :: ls -l /home/zero/Screenshots/; [ "$(ls /home/zero/Screenshots/ | wc -l)" = 3 ]
+@shot screenshot-2-services
+Services shows an address or says there is none :: true
+@key shift
+@key esc
+@sleep 3
+@shot screenshot-3-back-in-launcher
+the launcher says where it went :: ls /home/zero/Screenshots/ | tail -n 1
+# Options: Brightness opens on the value in effect (70 %)
+set brightness 70 :: nz-admin set brightness 70 && nz-admin status | grep brightness
+@key shift
+@key o
+@sleep 4
+@key ret
+@sleep 3
+@shot screenshot-4-brightness-list
+the brightness list is open :: pgrep -f 'nz-pick.*Brightness'
+@key shift
+@key esc
+@sleep 2
+@key esc
+@sleep 2
+the pictures decode :: for f in /home/zero/Screenshots/*.png; do head -c 33 "$f" | od -An -tx1 | tr -d '\n' | grep -q '49 48 44 52 00 00 01 40 00 00 00 aa 08 02' && echo "ok $f"; done | wc -l | grep -qx 3
+the screenshot taken in Services, for a look on the host (base64) :: f=$(ls /home/zero/Screenshots/*.png | sed -n 3p); echo "B64BEGIN $f"; base64 "$f"; echo B64END

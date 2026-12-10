@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# sftp-server - the SSH server's SFTP subsystem (dropbear runs this file for "sftp").
+# Hands over to gesftpserver unless SFTP is switched off in Services
+# (nz-admin sftp off: /data/etc/nz/sftp contains "off").
+[ "$(cat /data/etc/nz/sftp 2>/dev/null)" = off ] && { echo "SFTP is switched off (Options > Services on the device)" >&2; exit 1; }
+exec /usr/libexec/gesftpserver "$@"

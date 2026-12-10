@@ -1,0 +1,239 @@
+From: NimbleZero <https://github.com/djkaos81/NimbleZero>
+Subject: [PATCH] Vgm_Emu: AY-3-8910 and Konami SCC
+
+VGM files of MSX music (the VGM Rips MSX sets) use the AY-3-8910 PSG
+(command 0xA0, VGM 1.51) and the Konami SCC (K051649, command 0xD2, VGM
+1.61).  libgme skipped those commands, so such files played silence.  Play
+them with the AY and SCC emulators of the KSS player (Ay_Apu, Scc_Apu): with
+no SN76489 in the file, the sound buffer runs at twice their clock, as on the
+MSX.  Voices "AY 1-3" and "SCC 1-5" (mute_voices, gme_voice_levels); with FM
+chips they go with the voice "PSG".  A second AY or SCC is not played.
+
+Signed-off-by: NimbleZero <https://github.com/djkaos81/NimbleZero>
+---
+--- a/gme/Ay_Apu.h
++++ b/gme/Ay_Apu.h
+@@ -38,6 +38,9 @@
+ 	void treble_eq( blip_eq_t const& );
+ 
+ public:
++	// NimbleZero: volume of oscillator i, 0 to 32767 (15 with the envelope on)
++	int osc_level( int i ) const { int v = regs [8 + i]; return (v & 0x10 ? 15 : v & 0x0F) * 2184; }
++
+ 	Ay_Apu();
+ 	typedef unsigned char byte;
+ private:
+--- a/gme/Kss_Scc_Apu.h
++++ b/gme/Kss_Scc_Apu.h
+@@ -39,6 +39,9 @@
+ 	void treble_eq( blip_eq_t const& );
+ 
+ public:
++	// NimbleZero: volume of oscillator i while keyed on, 0 to 32767
++	int osc_level( int i ) const { return regs [0x8F] & (1 << i) ? (regs [0x8A + i] & 0x0F) * 2184 : 0; }
++
+ 	Scc_Apu();
+ private:
+ 	static const unsigned int amp_range = 0x8000;
+--- a/gme/Vgm_Emu.cpp
++++ b/gme/Vgm_Emu.cpp
+@@ -33,6 +33,7 @@
+ 	psg_dual = false;
+ 	psg_t6w28 = false;
+ 	psg_rate   = 0;
++	ay_on = scc_on = msx_voices = false;
+ 	set_type( gme_vgm_type );
+ 
+ 	static int const types [8] = {
+@@ -264,10 +265,20 @@
+ 	if ( psg_dual )
+ 		psg[1].treble_eq( eq );
+ 	dac_synth.treble_eq( eq );
++	ay.treble_eq( eq );
++	scc.treble_eq( eq );
+ }
+ 
+ void Vgm_Emu::set_voice( int i, Blip_Buffer* c, Blip_Buffer* l, Blip_Buffer* r )
+ {
++	if ( msx_voices ) // NimbleZero: AY 1-3, SCC 1-5
++	{
++		if ( i < Ay_Apu::osc_count )
++			ay.osc_output( i, c );
++		else if ( i - Ay_Apu::osc_count < Scc_Apu::osc_count )
++			scc.osc_output( i - Ay_Apu::osc_count, c );
++		return;
++	}
+ 	if ( psg_dual )
+ 	{
+ 		if ( psg_t6w28 )
+@@ -303,6 +314,8 @@
+ 		psg[0].output( (mask & 0x80) ? 0 : &blip_buf );
+ 		if ( psg_dual )
+ 			psg[1].output( (mask & 0x80) ? 0 : &blip_buf );
++		ay.output( (mask & 0x80) || !ay_on ? 0 : &blip_buf );    // NimbleZero: with the PSG
++		scc.output( (mask & 0x80) || !scc_on ? 0 : &blip_buf );
+ 		if ( ym2612[0].enabled() )
+ 		{
+ 			dac_synth.volume( (mask & 0x40) ? 0.0 : 0.1115 / 256 * fm_gain * gain() );
+@@ -337,8 +350,22 @@
+ 
+ 	check( get_le32( h.version ) <= 0x150 );
+ 
++	// NimbleZero: AY-3-8910 (header 0x74, VGM 1.51) and K051649 SCC (0x9C, VGM 1.61); without
++	// an SN76489 the buffer runs at twice their clock, as Ay_Apu and Scc_Apu expect (MSX)
++	{
++		long version = get_le32( h.version );
++		long hdr_end = version >= 0x150 && get_le32( h.data_offset ) ? 0x34 + get_le32( h.data_offset ) : 0x40;
++		long ay_rate = version >= 0x151 && hdr_end >= 0x78 && new_size >= 0x78 ? get_le32( new_data + 0x74 ) & 0x3FFFFFFF : 0;
++		long scc_rate = version >= 0x161 && hdr_end >= 0xA0 && new_size >= 0xA0 ? get_le32( new_data + 0x9C ) & 0x3FFFFFFF : 0;
++		ay_on = ay_rate != 0;
++		scc_on = scc_rate != 0;
++		psg_rate = get_le32( h.psg_rate );
++		if ( !psg_rate && (ay_on || scc_on) )
++			psg_rate = 2 * (ay_on ? ay_rate : scc_rate);
++		msx_voices = (ay_on || scc_on) && !get_le32( h.psg_rate );
++	}
++
+ 	// psg rate
+-	psg_rate = get_le32( h.psg_rate );
+ 	if ( !psg_rate )
+ 		psg_rate = 3579545;
+ 	else if ( psg_rate > 100000000 )
+@@ -368,7 +395,14 @@
+ 	static const char* const opll_names [] = {
+ 		"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6-9", "Rhythm", "PSG"
+ 	};
+-	set_voice_names( !uses_fm ? psg_names : ym2413[0].enabled() && !ym2612[0].enabled() ? opll_names : fm_names );
++	static const char* const msx_names [] = {
++		"AY 1", "AY 2", "AY 3", "SCC 1", "SCC 2", "SCC 3", "SCC 4", "SCC 5"
++	};
++	if ( uses_fm )
++		msx_voices = false;      // with FM chips, the AY and SCC go with the voice "PSG"
++	else if ( msx_voices )
++		set_voice_count( 8 );
++	set_voice_names( msx_voices ? msx_names : !uses_fm ? psg_names : ym2413[0].enabled() && !ym2612[0].enabled() ? opll_names : fm_names );
+ 
+ 	// do after FM in case output buffer is changed
+ 	return Classic_Emu::setup_buffer( psg_rate );
+@@ -433,6 +467,8 @@
+ 		psg[0].volume( 0.135 * fm_gain * gain() );
+ 		if ( psg_dual )
+ 			psg[1].volume( 0.135 * fm_gain * gain() );
++		ay.volume( 0.135 * fm_gain * gain() );
++		scc.volume( 0.135 * fm_gain * gain() );
+ 	}
+ 	else
+ 	{
+@@ -442,6 +478,8 @@
+ 		ym2413[1].enable( false );
+ 		psg[0].volume( gain() );
+ 		psg[1].volume( gain() );
++		ay.volume( gain() * 1.4 );     // as the KSS player
++		scc.volume( gain() * 1.4 * 1.5 );
+ 	}
+ 
+ 	return 0;
+@@ -465,7 +503,13 @@
+ int Vgm_Emu::voice_levels( int* out, int max )
+ {
+ 	int v [8] = { 0 }, n;
+-	if ( !uses_fm )
++	if ( msx_voices )
++	{
++		n = 8;
++		for ( int i = 0; i < Ay_Apu::osc_count; i++ ) if ( ay_on ) v [i] = ay.osc_level( i );
++		for ( int i = 0; i < Scc_Apu::osc_count; i++ ) if ( scc_on ) v [Ay_Apu::osc_count + i] = scc.osc_level( i );
++	}
++	else if ( !uses_fm )
+ 	{
+ 		n = Sms_Apu::osc_count;
+ 		for ( int i = 0; i < n; i++ )
+@@ -491,6 +535,8 @@
+ 		if ( dac_max > dac_min ) { int l = (dac_max - dac_min) * 128; if ( l > v [6] ) v [6] = l; }
+ 		v [7] = psg_level( psg[0] );
+ 		if ( psg_dual && psg_level( psg[1] ) > v [7] ) v [7] = psg_level( psg[1] );
++		for ( int i = 0; i < Ay_Apu::osc_count; i++ ) if ( ay_on && ay.osc_level( i ) > v [7] ) v [7] = ay.osc_level( i );
++		for ( int i = 0; i < Scc_Apu::osc_count; i++ ) if ( scc_on && scc.osc_level( i ) > v [7] ) v [7] = scc.osc_level( i );
+ 	}
+ 	dac_min = 255; dac_max = 0;
+ 	if ( n > max ) n = max;
+@@ -504,6 +550,8 @@
+ 	psg[0].reset( get_le16( header().noise_feedback ), header().noise_width );
+ 	if ( psg_dual )
+ 		psg[1].reset( get_le16( header().noise_feedback ), header().noise_width );
++	ay.reset();
++	scc.reset();
+ 
+ 	dac_disabled = -1;
+ 	pos          = data + header_size;
+@@ -548,6 +596,10 @@
+ 	psg[0].end_frame( time_io );
+ 	if ( psg_dual )
+ 		psg[1].end_frame( time_io );
++	if ( ay_on )
++		ay.end_frame( time_io );
++	if ( scc_on )
++		scc.end_frame( time_io );
+ 	return 0;
+ }
+ 
+--- a/gme/Vgm_Emu_Impl.cpp
++++ b/gme/Vgm_Emu_Impl.cpp
+@@ -232,6 +232,23 @@
+ 			pos += 2;
+ 			break;
+ 
++		case 0xA0: // NimbleZero: AY-3-8910 register, data (second chip: bit 7, not played)
++			if ( ay_on && pos [0] < 0x10 )
++				ay.write( to_blip_time( vgm_time ), pos [0], pos [1] );
++			pos += 2;
++			break;
++
++		case 0xD2: // NimbleZero: Konami SCC (K051649) port, register, data
++			if ( scc_on && pos [0] < 4 )
++			{
++				static int const base [4] = { 0x00, 0x80, 0x8A, 0x8F };
++				static int const limit [4] = { 0x7F, 9, 4, 0 };
++				int r = pos [1] > limit [pos [0]] ? limit [pos [0]] : pos [1];
++				scc.write( to_blip_time( vgm_time ), base [pos [0]] + r, pos [2] );
++			}
++			pos += 3;
++			break;
++
+ 		case cmd_data_block: {
+ 			check( *pos == cmd_end );
+ 			int type = pos [1];
+@@ -324,6 +341,10 @@
+ 	psg[0].end_frame( blip_time );
+ 	if ( psg_dual )
+ 		psg[1].end_frame( blip_time );
++	if ( ay_on )
++		ay.end_frame( blip_time );
++	if ( scc_on )
++		scc.end_frame( blip_time );
+ 
+ 	return pairs * stereo;
+ }
+--- a/gme/Vgm_Emu_Impl.h
++++ b/gme/Vgm_Emu_Impl.h
+@@ -9,6 +9,8 @@
+ #include "Ym2413_Emu.h"
+ #include "Ym2612_Emu.h"
+ #include "Sms_Apu.h"
++#include "Ay_Apu.h"
++#include "Kss_Scc_Apu.h"
+ 
+ template<class Emu>
+ class Ym_Emu : public Emu {
+@@ -67,6 +69,11 @@
+ 	bool psg_dual;
+ 	bool psg_t6w28;
+ 	Blip_Synth<blip_med_quality,1> dac_synth;
++	// NimbleZero: AY-3-8910 and Konami SCC (MSX music), emulated as in the KSS player; the
++	// buffer's clock is then twice their clock, as on the MSX
++	Ay_Apu ay;
++	Scc_Apu scc;
++	bool ay_on, scc_on, msx_voices;   // msx_voices: the voices are those of the AY and SCC
+ 
+ 	friend class Vgm_Emu;
+ };

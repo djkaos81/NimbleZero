@@ -1,0 +1,108 @@
+# The Store on the screen in the look of the style guide (tab row, version at the right,
+# summary above the list, progress and message screens), with M5Stack's index of
+# 2026-11-23 (fixture disk make-fixtures3.sh): no rows made of description text.  Found on hardware 2026-11-25: descriptions of several lines
+# were joined into one long line, and the picker turned what did not fit its line buffer
+# into rows of their own (after nook-cardputerzero, octet, piano-zero, landevil, m-pocket).
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh
+L1 every description in the Store's list is one line of the index, none longer than 200 characters :: su -s /bin/sh zero -c '. /usr/lib/nz/nz-store-lib.sh; awk -F"$US" "{ if (length(\$10) > m) m = length(\$10) } END { print NR, m; exit !(NR > 150 && m > 0 && m < 200) }" $C/m5.tsv'
+L2 octet: the summary only, not its five lines of text :: su -s /bin/sh zero -c '. /usr/lib/nz/nz-store-lib.sh; cat_field "$(cat_line $C/m5.tsv octet)" 10' | grep -x 'Octet, a pocket windowed desktop for the M5Stack CardputerZero'
+L3 flint: its dependency list is still read over all its lines :: su -s /bin/sh zero -c '. /usr/lib/nz/nz-store-lib.sh; cat_field "$(cat_line $C/m5.tsv flint)" 6' | grep -c 'python3-evdev'
+# the launcher sorts by name; the Store is the 9th entry of the base image (dev17: Font test)
+@key shift shift
+@key z z z r
+@key x x x x x x
+@sleep 1
+@key ret
+@sleep 40
+@key tab
+@sleep 25
+L4 the Store shows "M5Stack apps" :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -o -- '|-a|2|Store|'
+# the M5Stack tab: 12 rows a page
+@shot list-01
+@key shift
+@key c
+@sleep 2
+@shot list-02
+@key shift
+@key c
+@sleep 2
+@shot list-03
+@key shift
+@key c
+@sleep 2
+@shot list-04
+@key shift
+@key c
+@sleep 2
+@shot list-05
+@key shift
+@key c
+@sleep 2
+@shot list-06
+@key shift
+@key c
+@sleep 2
+@shot list-07
+@key shift
+@key c
+@sleep 2
+@shot list-08
+@key shift
+@key c
+@sleep 2
+@shot list-09
+@key shift
+@key c
+@sleep 2
+@shot list-10
+@key shift
+@key c
+@sleep 2
+@shot list-11
+@key shift
+@key c
+@sleep 2
+@shot list-12
+@key shift
+@key c
+@sleep 2
+@shot list-13
+@key shift
+@key c
+@sleep 2
+@shot list-14
+@key shift
+@key c
+@sleep 2
+@shot list-15
+# back to the first tab (Tab from M5Stack: Dependencies, then NimbleZero) and install the test app
+# right after Tab, while the next list is made: a screen of the Store, not the console
+@key shift
+@key tab
+@shot tab-flash-0
+@sleep 1
+@shot tab-flash-1
+@sleep 11
+@shot tab-3-dependencies
+@key shift
+@key tab
+@sleep 10
+@shot tab-1-nimblezero
+L5 the NimbleZero tab is open :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -o -- '|-a|1|Store|'
+@key shift
+@key ret
+@sleep 6
+@shot page-app
+L6 the app's page keeps the title "Store"; the app's name is its first line :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep '^nz-pick|Store|Enter:choose' && su -s /bin/sh zero -c 'nz-store --details 1 index nz-hello' | sed -n 1,2p | tr '\n' '|' | grep 'head.-Hello|head.=Version 1.0|'
+@key shift
+@key ret
+@sleep 8
+@shot install-progress
+L7 while it installs: the progress screen, and the tools' output goes to the log :: pgrep -f 'nz-pick --progress Store Installing Hello' && [ -s /tmp/nz-store.log ]
+L8 installed; a message screen waits for a key :: i=0; while [ $i -lt 90 ] && ! pgrep -f 'nz-pick --message' >/dev/null; do sleep 2; i=$((i+1)); done; dpkg-query -W nz-hello nz-python3 && pgrep -f 'nz-pick --message Store Hello is installed'
+@shot install-result
+@key shift
+@key ret
+@sleep 12
+@shot tab-1-after
+L9 back in the list; Hello is under "Installed" :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '|-a|1|Store|' && su -s /bin/sh zero -c 'nz-store --list 1' | head -n 2 | tr '\n' ' ' | grep 'Installed.*Hello'

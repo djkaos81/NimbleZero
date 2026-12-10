@@ -1,0 +1,44 @@
+# Store 0.2.5: version restrictions in Depends; dpkg's info files (B24); Services offers
+# Bluetooth's package when it is missing.  Fixture disk: make-fixtures-resolver.sh.
+mount the fixture disk; the Store reads it :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh && ls /data/cache/nz-store/
+I1 B24: dpkg prints no "not associated" warning on this image :: dpkg -l > /dev/null 2> /tmp/w; dpkg -s busybox > /dev/null 2>> /tmp/w; cat /tmp/w | head -n 5; ! grep -q 'not associated' /tmp/w
+I2 B24: every file in dpkg's info folder belongs to a package in its status :: ls /var/lib/dpkg/info | grep -vx format | sed 's/\.[^.]*$//; s/:.*//' | sort -u > /tmp/i; dpkg-query -W -f='${Package}\n' | sort -u > /tmp/s; comm -23 /tmp/i /tmp/s | head; [ -z "$(comm -23 /tmp/i /tmp/s)" ]
+V1 the list: two apps cannot be installed, each with the version it asks for :: su -s /bin/sh zero -c 'nz-store --list 1' | grep nz-vapp | cut -f2-6; su -s /bin/sh zero -c 'nz-store --list 1' | grep 'nz-vapp-high' | grep -q 'Not available: libv (>= 3)' && su -s /bin/sh zero -c 'nz-store --list 1' | grep 'nz-vapp-old' | grep -q 'Not available: libc6 (<< 2.30)' && ! su -s /bin/sh zero -c 'nz-store --list 1' | grep -E 'nz-vapp-(ok|libc|or)' | grep -q 'Not available'
+V2 the page of nz-vapp-ok names the library that meets the restriction (v2), not the other :: su -s /bin/sh zero -c 'nz-store --details 1 index nz-vapp-ok' | cut -f2; su -s /bin/sh zero -c 'nz-store --details 1 index nz-vapp-ok' | grep -q 'Library v2' && ! su -s /bin/sh zero -c 'nz-store --details 1 index nz-vapp-ok' | grep -q 'Library v1'
+V3 installing it brings nz-vlib-b :: nz-admin store install nz-vapp-ok 2>&1 | tail -n 2; dpkg-query -W nz-vapp-ok nz-vlib-b && ! dpkg-query -W nz-vlib-a 2>/dev/null
+V4 the one that asks for v3 is refused by the Store, with the reason; nothing installed :: nz-admin store install nz-vapp-high > /tmp/o 2>&1; r=$?; tail -n 1 /tmp/o; [ $r != 0 ] && grep -q 'not available: libv (>= 3)' /tmp/o && ! dpkg-query -W nz-vapp-high 2>/dev/null
+V5 a choice of two: the second is met by what is installed :: nz-admin store install nz-vapp-or 2>&1 | tail -n 1; dpkg-query -W nz-vapp-or && ! dpkg-query -W nz-vlib-a 2>/dev/null
+V6 the C library: met at 2.41, refused below 2.30 :: nz-admin store install nz-vapp-libc 2>&1 | tail -n 1; nz-admin store install nz-vapp-old 2>&1 | tail -n 1; dpkg-query -W nz-vapp-libc && ! dpkg-query -W nz-vapp-old 2>/dev/null
+I3 B24 after installs and removals :: nz-admin store remove nz-vapp-or >/dev/null 2>&1; dpkg -r nz-vapp-ok nz-vapp-libc nz-vlib-b > /dev/null 2>&1; dpkg -l > /dev/null 2> /tmp/w; ls /var/lib/dpkg/info | grep -vx format | sed 's/\.[^.]*$//; s/:.*//' | sort -u > /tmp/i; dpkg-query -W -f='${Package}\n' | sort -u > /tmp/s; comm -23 /tmp/i /tmp/s; ! grep -q 'not associated' /tmp/w && [ -z "$(comm -23 /tmp/i /tmp/s)" ]
+# ---- Options > Connections: Bluetooth without its package (row 4) ----
+B0 no Bluetooth service yet :: nz-admin status | grep -x 'bluetooth-service=no'
+@key shift shift
+@key z z z r
+@key o
+@sleep 7
+@key tab
+@sleep 1
+@sleep 4
+B1 Connections says how to get it :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|2|.*Options|↵:change  ⇥:next'
+@key shift
+@key x x x
+@sleep 2
+@shot res-1-services
+@key shift
+@key ret
+@sleep 3
+@shot res-2-confirm
+B2 Enter asks before installing, with the package's size :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '--confirm|Bluetooth|Bluetooth needs the package nz-bluez.|Download 2.6 MB and install it?|install'
+@key shift
+@key ret
+B3 the package and what it needs are installed; the service runs :: i=0; while [ $i -lt 60 ] && ! pgrep -f 'nz-pick --message' >/dev/null; do sleep 2; i=$((i+1)); done; dpkg-query -W nz-bluez nz-lib-dbus nz-lib-libglib2; pgrep -x bluetoothd && nz-admin status | grep -x 'bluetooth-service=yes'
+@shot res-3-done
+B4 the message says Bluetooth is on :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Bluetooth is on'
+@key shift
+@key ret
+@sleep 3
+@shot res-4-services-after
+B5 back in Connections, Bluetooth is on :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|2|' && nz-admin status | grep -x 'bluetooth=on'
+@key shift
+@key esc
+@sleep 2

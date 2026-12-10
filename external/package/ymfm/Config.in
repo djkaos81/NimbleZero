@@ -1,0 +1,8 @@
+config BR2_PACKAGE_YMFM
+	bool "ymfm"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Emulation of Yamaha FM sound chips (OPM, OPN, OPNA, OPNB, OPL,
+	  OPL2, OPL3, MSX-AUDIO).  Sources only, built into libgme.
+
+	  https://github.com/aaronsgiles/ymfm

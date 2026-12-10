@@ -27,7 +27,7 @@ start)
 			cat /run/nz/keymap 2>&1
 			echo "=== init script times (start end name) ==="; cat /run/nz/rcS-times 2>&1
 			echo "=== storage ==="; grep -E ' / | /boot | /data | /home | /root ' /proc/mounts; df -k / /data 2>&1
-			echo "p3 type: $(nz-growpart --type /dev/mmcblk0 3 2>&1)"; cat /run/nz/data-format.log 2>/dev/null; ls /run/nz/
+			echo "data partition type: $(nz-growpart --type /dev/mmcblk0 7 2>&1)"; cat /run/nz/data-format.log 2>/dev/null; ls /run/nz/
 			echo "=== settings ==="; for f in /data/etc/nz/*; do [ -f "$f" ] && echo "${f##*/}: $(head -c 60 "$f")"; done; /etc/init.d/S50dropbear status && echo "ssh: running" || echo "ssh: not running"; date
 			echo "=== wifi ==="; ls /sys/class/net; ip addr 2>&1 | grep -E '^[0-9]|inet '; wpa_cli -i wlan0 status 2>&1 | grep -E 'wpa_state|ssid'
 			echo "=== lsmod ==="; lsmod

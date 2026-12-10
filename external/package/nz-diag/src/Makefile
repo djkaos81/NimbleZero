@@ -1,15 +1,17 @@
-# nz-diag - built against the kernel tree's own 6x8 console font
+# nz-diag: screens of the kit (EXTRA_INC: the SDK's nzui/)
 CFLAGS ?= -O2
 CFLAGS += -Wall -Wextra -Wno-format-truncation -std=gnu11
-KERNEL_FONT ?= font_6x8.c
 
-all: nz-diag nz-growpart
+all: nz-diag nz-growpart nz-slot
 
-nz-diag: nz-diag.c $(KERNEL_FONT)
-	$(CC) $(CFLAGS) -Ishim $(EXTRA_INC) -o $@ nz-diag.c $(KERNEL_FONT) $(LDFLAGS)
+nz-diag: nz-diag.c
+	$(CC) $(CFLAGS) -Ishim $(EXTRA_INC) -o $@ nz-diag.c $(LDFLAGS)
 
 nz-growpart: nz-growpart.c
 	$(CC) $(CFLAGS) -o $@ nz-growpart.c $(LDFLAGS)
 
 clean:
-	rm -f nz-diag nz-growpart
+	rm -f nz-diag nz-growpart nz-slot
+
+nz-slot: nz-slot.c
+	$(CC) $(CFLAGS) -o $@ nz-slot.c $(LDFLAGS)

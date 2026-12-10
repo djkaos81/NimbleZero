@@ -1,0 +1,35 @@
+# SFTP through the SSH server, and its switch in Services (tests/qemu-boot.py).
+# The emulator has no network: the device's own SSH client connects to 127.0.0.1.
+the SFTP server is installed :: ls -l /usr/libexec/sftp-server /usr/libexec/gesftpserver && head -1 /usr/libexec/sftp-server | grep -q '^#!/bin/sh'
+SFTP is on by default :: nz-admin status | grep -x 'sftp=on'
+# run with NZ_FIRSTBOOT_PW: qemu-boot.py leaves the password at newpass77; since dev24 the
+# current password is always asked (--first no longer skips it)
+a password for zero, SSH on :: printf 'newpass77\nSftp-test-1\nSftp-test-1\n' | nz-admin set-password 2>&1 | tail -n 1 | grep -qx 'Password set.' && nz-admin ssh on && sleep 2 && /etc/init.d/S50dropbear status
+an SFTP session answers the version request :: printf '\0\0\0\5\1\0\0\0\3' | DROPBEAR_PASSWORD=Sftp-test-1 timeout 30 dbclient -y -s zero@127.0.0.1 sftp 2>/tmp/db.err | od -An -tx1 | tee /tmp/sftp.out; cat /tmp/db.err; head -1 /tmp/sftp.out | grep -q '^ 00 00 .. .. 02 00 00 00 03'
+SFTP off: no session :: nz-admin sftp off && ls -l /data/etc/nz/sftp | grep -q '^-rw-r--r--' && printf '\0\0\0\5\1\0\0\0\3' | DROPBEAR_PASSWORD=Sftp-test-1 timeout 30 dbclient -y -s zero@127.0.0.1 sftp 2>/dev/null | od -An -tx1 > /tmp/sftp.off; [ ! -s /tmp/sftp.off ]
+a bad value is refused :: ! nz-admin sftp maybe 2>/dev/null && nz-admin status | grep -x 'sftp=off'
+# Options > Services (key O, Tab twice)
+@key shift shift
+@key z z z r
+@key o
+@sleep 7
+@key shift
+@sleep 1
+@key tab
+@sleep 6
+@key tab
+@sleep 6
+Options > Services is open :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|3|'
+@key shift
+@key x
+@sleep 2
+@shot sftp-1-services
+@key shift
+@key ret
+@sleep 4
+@shot sftp-2-switched-on
+Enter on the SFTP row switched it on :: nz-admin status | grep -x 'sftp=on'
+SFTP works again :: printf '\0\0\0\5\1\0\0\0\3' | DROPBEAR_PASSWORD=Sftp-test-1 timeout 30 dbclient -y -s zero@127.0.0.1 sftp 2>/tmp/db2.err | od -An -tx1 > /tmp/sftp.on; cat /tmp/db2.err /data/etc/nz/sftp; ls -l /data/etc/nz/sftp; head -1 /tmp/sftp.on | grep -q '^ 00 00 .. .. 02 00 00 00 03'
+@key shift
+@key esc
+@sleep 2

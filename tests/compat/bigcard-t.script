@@ -1,0 +1,2 @@
+T1 last 5 MiB of the card blanked (as a flashing tool might): what the check finds :: cat /run/nz/packages-state; grep -c . /run/nz/data-fsck.log; grep -E "directory corrupted|bad extended attribute|^'\.\.' in|UNEXPECTED" /run/nz/data-fsck.log | head -n 14; tail -n 2 /run/nz/data-fsck.log; true
+T2 result :: ls /data/lost+found | wc -l; dpkg --audit 2>&1 | head -n 4; ls /data/packages/usr/upper/ 2>&1 | head; true

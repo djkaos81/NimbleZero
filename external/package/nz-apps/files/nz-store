@@ -1,115 +1,277 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# nz-store - browse and install Cardputer Zero apps from the launcher.
-# Sources and safety rules: see nz-store-backend.  This menu runs as the normal user;
-# installing and removing go through "sudo nz-admin store ...".
-C=/data/cache/nz-store
-OFFICIAL=/usr/share/nz/store-official.list
+# nz-store - browse, install and remove software from the launcher.
+#
+# Three sections, changed with the Tab key:
+#   1 NimbleZero apps   2 M5Stack apps   3 Dependencies
+# The lists are downloaded once when the Store starts and kept in the cache; while
+# browsing nothing is downloaded.  Without a network the cached lists are used.
+# Before an install the page shows what else will be downloaded; Enter confirms.
+# This menu runs as the normal user; changes go through "sudo nz-admin store ...".
+# A newer Store installed from the repository (package nz-store) takes over from the one
+# the system brought, see nz-store-lib.sh.
+if [ "$(dirname "$(readlink -f "$0")")" != /opt/nz-store ] && [ -x /opt/nz-store/nz-store ] &&
+   dpkg --compare-versions "$(sed -n 1p /opt/nz-store/store-version 2>/dev/null)" gt "$(sed -n 1p /usr/lib/nz/store-version 2>/dev/null)" 2>/dev/null; then
+	exec /opt/nz-store/nz-store "$@"
+fi
+HERE=$(dirname "$(readlink -f "$0")")
+if [ "$HERE" = /opt/nz-store ]; then . $HERE/nz-store-lib.sh; else . /usr/lib/nz/nz-store-lib.sh; HERE=$STORE_BASE; fi
+STORE_VERSION=$(store_ver "$HERE")
+# one screen after another: the console is not shown in between (nz-pick)
+NZ_PICK_KEEP=1; export NZ_PICK_KEEP
 A="sudo -n /usr/sbin/nz-admin"; [ "$(id -u)" = 0 ] && A=/usr/sbin/nz-admin
 T=$(mktemp -d /tmp/nz-store.XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
-TAB=$(printf '\t'); US=$(printf '\037')      # catalogue fields are separated by US
-pause() { printf '\nPress Enter '; IFS= read -r _; }
-
-have_names() {   # every package name this system has or provides, one per line
-	dpkg-query -W -f='${db:Status-Status} ${Package}\n${db:Status-Status} ${Provides}\n' 2>/dev/null |
-		sed -n 's/^installed //p' | tr ',' '\n' | sed 's/^ *//; s/[ (].*//' | grep . | sort -u > "$T/have"
+LOG=/tmp/nz-store.log
+# The screens of the style guide (nz-pick).  run LINE COMMAND...: a progress screen that
+# shows each line the command prints; the whole output goes to $LOG; returns its status.
+run() {
+	l=$1; shift; echo 1 > "$T/rc"
+	{ "$@" 2>&1; echo $? > "$T/rc"; } | tee "$LOG" | nz-pick --progress "Store" "$l"
+	return "$(cat "$T/rc")"
 }
-missing() {      # $1 = Depends field; prints the dependencies nothing here satisfies
-	printf '%s\n' "$1" | tr ',' '\n' | while IFS= read -r alt; do
-		[ -n "$alt" ] || continue; ok=1
-		for d in $(printf '%s' "$alt" | tr '|' '\n' | sed 's/^ *//; s/[ (:].*//'); do grep -qx "$d" "$T/have" && ok=0; done
-		[ $ok = 0 ] || printf '%s ' "$(printf '%s' "$alt" | sed 's/^ *//; s/[ (:|].*//')"
-	done
-}
-installed_ver() { dpkg-query -W -f='${db:Status-Status} ${Version}' "$1" 2>/dev/null | sed -n 's/^installed //p'; }
+message() { nz-pick --message "Store" "$1" "${2:-}"; }
+# what went wrong, for the second line of a message: the last line that says something
+why() { grep -v '^[[:space:]]*$' "$LOG" 2>/dev/null | tail -n 1; }   # nz-pick cuts it to the screen
+# a progress screen while the shell itself works: busy LINE ... idle
+busy() { mkfifo "$T/fifo" 2>/dev/null; nz-pick --progress "Store" "$1" < "$T/fifo" & BUSY=$!; exec 9> "$T/fifo"; }
+idle() { exec 9>&-; wait "$BUSY" 2>/dev/null; }
+kb() { echo "$(( ($1 + 1023) / 1024 )) KB"; }
+mb() { awk -v b="$1" 'BEGIN { if (b < 1048576) printf "%d KB", (b + 1023) / 1024; else printf "%.1f MB", b / 1048576 }'; }
 
-build_list() {   # $T/rows (for nz-pick) and $T/keys (same order: kind<TAB>name)
-	have_names; : > "$T/rows"; : > "$T/keys"; : > "$T/inst"; : > "$T/ok"; : > "$T/no"
-	while IFS='|' read -r pkg repo title desc; do
-		[ -n "$pkg" ] || continue
-		v=$(installed_ver "$pkg")
-		if [ -n "$v" ]; then echo "official$TAB$pkg$TAB$title$TAB$v$TAB$desc" >> "$T/inst"
-		else echo "official$TAB$pkg$TAB$title${TAB}M5Stack$TAB$desc" >> "$T/ok"; fi
-	done < $OFFICIAL
-	if [ -s $C/catalogue.tsv ]; then
-		while IFS="$US" read -r pkg ver size sha url dep desc; do
-			grep -q "^$pkg|" $OFFICIAL && continue
-			v=$(installed_ver "$pkg")
-			if [ -n "$v" ]; then
-				[ "$v" = "$ver" ] && s=$v || s="update"
-				echo "index$TAB$pkg$TAB$pkg$TAB$s$TAB$desc" >> "$T/inst"
-			else
-				m=$(missing "$dep")
-				if [ -z "$m" ]; then echo "index$TAB$pkg$TAB$pkg$TAB$ver$TAB$desc" >> "$T/ok"
-				else echo "index$TAB$pkg$TAB$pkg${TAB}needs more${TAB}needs: $m" >> "$T/no"; fi
-			fi
-		done < $C/catalogue.tsv
+sec_name() { case $1 in 1) echo "NimbleZero apps" ;; 2) echo "M5Stack apps" ;; 3) echo "Dependencies" ;; esac; }
+TABS="NimbleZero|M5Stack|Dependencies"     # the same sections as tabs (40 columns)
+sec_file() { case $1 in 1) echo $C/apps.tsv ;; 2) echo $C/m5.tsv ;; 3) echo $C/deps.tsv ;; esac; }
+sec_src()  { case $1 in 1) echo apps ;; 2) echo m5 ;; 3) echo deps ;; esac; }
+age() {      # $1 source
+	[ -s "$C/$1.refreshed" ] || { echo "list not downloaded yet"; return; }
+	echo "list from $(date -d "@$(cat "$C/$1.refreshed")" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+}
+
+# $T/rows (for nz-pick) and $T/keys (same order: kind<TAB>name) for section $1
+build_list() {
+	sec=$1; f=$(sec_file "$sec"); have_names "$T/have"
+	: > "$T/rows"; : > "$T/keys"; : > "$T/inst"; : > "$T/ok"; : > "$T/no"; : > "$T/lib"; : > "$T/in"
+	if [ "$sec" = 2 ]; then
+		while IFS='|' read -r pkg repo title desc; do
+			[ -n "$pkg" ] || continue
+			printf '%s\037%s\037official\037%s\037\037%s\037latest\n' "$pkg" "$(m5_depends "")" "$title" "$desc" >> "$T/in"
+		done < $OFFICIAL
+	fi
+	# plan input: name, depends, kind, title, section, description, version
+	[ -s "$f" ] && awk -F'\037' -v sec="$sec" -v rt="$RUNTIME" -v off="$OFFICIAL" '
+		BEGIN { OFS = "\037"; while ((getline l < off) > 0) { split(l, a, "|"); official[a[1]] = 1 } }
+		sec == 2 && ($1 in official) { next }
+		$9 == "hidden" { next }
+		{ d = $6; if (sec == 2) d = (d == "" ? rt : rt ", " d); print $1, d, "index", $8, $9, $10, $2 }' "$f" >> "$T/in"
+	plan "$T/have" "$C/deps.tsv" < "$T/in" > "$T/plan"
+	# one pass, no program started per row (the M5Stack list has about a hundred rows)
+	dpkg-query -W -f='${Package}\t${db:Status-Status}\t${Version}\n' 2>/dev/null | awk -F'\t' '$2 == "installed" { print $1 "\t" $3 }' > "$T/ver"
+	paste -d "$US" "$T/in" "$T/plan" | awk -F'\037' -v verf="$T/ver" -v d="$T" '
+		BEGIN { while ((getline l < verf) > 0) { split(l, a, "\t"); inst[a[1]] = a[2] } }
+		{
+			pkg = $1; kind = $3; title = $4; section = $5; desc = $6; ver = $7
+			split($8, pl, "\t"); st = pl[2]; need = pl[3]
+			if (pkg in inst) {
+				s = inst[pkg]
+				# another version in the list: an update only if what it needs can be had
+				# (an app that works is never offered a version that cannot be installed)
+				if (kind == "index" && s != ver) { if (st == "ok") s = "?" ver "?" s; else desc = "Newer version needs: " need }
+				print kind "\t" pkg "\t" title "\t" s "\t" desc > (d "/inst")
+			} else if (st != "ok") print kind "\t" pkg "\t" title "\t" ver "\tNot available: " need > (d "/no")
+			else if (section == "libs") print kind "\t" pkg "\t" title "\t" ver "\t" desc > (d "/lib")
+			else print kind "\t" pkg "\t" title "\t" ver "\t" desc > (d "/ok")
+		}'
+	# installed version differs from the list: "update" only when the list's is newer
+	if grep -q "$TAB?" "$T/inst" 2>/dev/null; then
+		while IFS="$TAB" read -r kind pkg title state desc; do
+			case "$state" in
+			\?*) l=${state#\?}; h=${l#*\?}; l=${l%%\?*}; newer "$l" "$h" && state=update || state=$h ;;
+			esac
+			echo "$kind$TAB$pkg$TAB$title$TAB$state$TAB$desc"
+		done < "$T/inst" > "$T/inst2"; mv "$T/inst2" "$T/inst"
 	fi
 	emit() { [ -s "$2" ] || return; echo "-$1" >> "$T/rows"; echo "head" >> "$T/keys"
 		while IFS="$TAB" read -r kind pkg title state desc; do
 			echo "$title$TAB$state$TAB$desc" >> "$T/rows"; echo "$kind$TAB$pkg" >> "$T/keys"
 		done < "$2"; }
-	echo "Refresh the app list$TAB$TAB$(age)" >> "$T/rows"; echo "refresh" >> "$T/keys"
 	emit "Installed" "$T/inst"
 	emit "Can be installed ($(wc -l < "$T/ok"))" "$T/ok"
-	emit "Need software this OS lacks ($(wc -l < "$T/no"))" "$T/no"
-}
-age() {
-	[ -s $C/refreshed ] || { echo "community apps: not downloaded yet"; return; }
-	echo "index from $(date -d "@$(cat $C/refreshed)" '+%Y-%m-%d %H:%M' 2>/dev/null)"
+	emit "Libraries, installed when needed ($(wc -l < "$T/lib"))" "$T/lib"
+	emit "Not available on NimbleZero ($(wc -l < "$T/no"))" "$T/no"
+	if [ ! -s "$T/keys" ]; then
+		[ -s "$f" ] && m="Nothing here yet" || m="No list ($(age "$(sec_src "$sec")"))"
+		echo "$m$TAB$TAB" >> "$T/rows"; echo "none" >> "$T/keys"
+	fi
 }
 
-details() {      # $1 kind, $2 package
-	kind=$1; pkg=$2
-	while :; do
-		v=$(installed_ver "$pkg")
-		clear 2>/dev/null
-		if [ "$kind" = official ]; then
-			IFS='|' read -r _ repo title desc <<E2
+details() {      # $1 section, $2 kind, $3 package; returns 10 when something changed
+	sec=$1; kind=$2; pkg=$3; src=$(sec_src "$sec")
+	v=$(installed_ver "$pkg"); size=0; ver=; dep=; desc=; title=$pkg
+	if [ "$kind" = official ]; then
+		IFS='|' read -r _ repo title desc <<E2
 $(grep "^$pkg|" $OFFICIAL)
 E2
-			echo "$title"; echo "$desc"; echo "Source: github.com/CardputerZero/$repo"
-			dep=; ver="latest release"
-		else
-			IFS="$US" read -r _ ver size sha url dep desc <<E2
-$(awk -F'\037' -v n="$pkg" '$1==n' $C/catalogue.tsv)
-E2
-			echo "$pkg $ver"; echo "$desc" | fold -s -w 52
-			echo "Download: $(( (size + 1023) / 1024 )) KB"
-			[ -n "$dep" ] && echo "Needs: $dep" | fold -s -w 52
-			m=$(missing "$dep"); [ -n "$m" ] && { echo; echo "Cannot be installed: this OS lacks"; echo "  $m" | fold -s -w 52; }
+		dep=$(m5_depends ""); ver="latest release"
+	else
+		line=$(cat_line "$(sec_file "$sec")" "$pkg")
+		ver=$(cat_field "$line" 2); size=$(cat_field "$line" 3); dep=$(cat_field "$line" 6)
+		title=$(cat_field "$line" 8); desc=$(cat_field "$line" 10)
+		[ "$sec" = 2 ] && dep=$(m5_depends "$dep")
+	fi
+	pl=$(printf '%s\037%s\n' "$pkg" "$dep" | plan "$T/have" "$C/deps.tsv")
+	st=$(printf '%s' "$pl" | cut -f2)
+	need=$(printf '%s' "$pl" | cut -f3,4 | tr '\t' ' ' | sed 's/ *$//')    # before it, and what it wants after
+	: > "$T/drows"; : > "$T/dact"
+	row() { echo "$1" >> "$T/drows"; echo "$2" >> "$T/dact"; }
+	row "-$title" head
+	row "=Version $ver" head
+	[ -n "$desc" ] && row "=$desc" head          # nz-pick wraps it (by characters, not bytes)
+	[ "$kind" = official ] && row "=From github.com/CardputerZero" head
+	[ -n "$v" ] && row "=Installed: $v" head
+	total=${size:-0}
+	if [ -z "$v" ] && [ "$st" = ok ]; then
+		if [ -n "$need" ]; then
+			row "-Will also download:" head
+			for d in $need; do
+				dl=$(cat_line "$C/deps.tsv" "$d"); ds=$(cat_field "$dl" 3); total=$((total + ${ds:-0}))
+				row "= $(cat_field "$dl" 8)${TAB}$(mb "${ds:-0}")" head
+			done
 		fi
-		[ -n "$v" ] && echo "Installed: $v"
-		echo "System space free: $(df -h / | awk 'END{print $4}')"
-		pause
-		: > "$T/act"
-		if [ -n "$v" ]; then
-			[ "$kind" = official ] && echo "Update to the latest release" >> "$T/act" || { [ "$v" != "$ver" ] && echo "Update to $ver" >> "$T/act"; }
-			echo "Remove" >> "$T/act"
-		else echo "Install" >> "$T/act"; fi
-		echo "Back" >> "$T/act"
-		n=$(nz-pick "$pkg" < "$T/act") || return
-		case "$(sed -n "${n}p" "$T/act")" in
-		Install|Update*) clear 2>/dev/null; $A store install "$pkg"; pause; return 10 ;;
-		Remove) clear 2>/dev/null; $A store remove "$pkg"; pause; return 10 ;;
-		*) return ;;
-		esac
-	done
+		[ "$kind" = official ] && lab="Install" || lab="Install ($(mb "$total") to download)"
+		row "$lab" install
+	elif [ -z "$v" ]; then
+		row "-Cannot be installed. Not available:" head
+		row "= $need" head
+		[ -s "$KEPT/$pkg.deb" ] && row "Install the kept version${TAB}${TAB}the one that was installed before" install
+	else
+		if [ "$kind" = official ]; then row "Update to the latest release" install
+		elif [ "$v" != "$ver" ] && newer "$ver" "$v" && [ "$st" != ok ]; then
+			row "-Version $ver cannot be installed." head
+			row "-It needs:" head
+			row "= $need" head
+		elif [ "$v" != "$ver" ] && newer "$ver" "$v"; then row "Update to $ver" install
+		elif [ "$v" != "$ver" ]; then row "=The Store has an older version: $ver" head; fi
+		users=$(needed_by "$pkg")
+		if [ -n "$users" ]; then
+			row "-Cannot be removed. Needed by:" head
+			row "= $users" head
+		else row "Remove" remove; fi
+	fi
+	row "=Free space: $(df -h "$(pkg_dir)" | awk 'END{print $4}')" head
+	row "Back" back
+	n=$(nz-pick "Store" "Enter:choose  Esc:back" < "$T/drows") || return 0
+	case "$(sed -n "${n}p" "$T/dact")" in
+	install)
+		if run "Installing $title" $A store install "$pkg"; then message "$title is installed"
+		else message "$title could not be installed" "$(why)"; fi
+		return 10 ;;
+	remove)
+		nz-pick --confirm "Store" "Remove $title?" "" remove || return 0
+		if run "Removing $title" $A store remove "$pkg"; then message "$title is removed"
+		else message "$title could not be removed" "$(why)"; fi
+		return 10 ;;
+	esac
+	return 0
 }
+pkg_dir() { [ -d /data/packages ] && echo /data/packages || echo /; }   # where packages take space
 
-if [ "${1:-}" = --list ]; then build_list; paste "$T/keys" "$T/rows"; exit 0; fi   # headless (tests)
-pos=1
+if [ "${1:-}" = --list ]; then   # headless (tests): --list SECTION
+	build_list "${2:-1}"; paste "$T/keys" "$T/rows"; exit 0
+fi
+if [ "${1:-}" = --details ]; then   # headless (tests): --details SECTION KIND NAME -> rows of the page
+	have_names "$T/have"; mkdir "$T/bin"; printf '#!/bin/sh\npaste "%s/dact" "%s/drows" > "%s/page"\nexit 1\n' "$T" "$T" "$T" > "$T/bin/nz-pick"
+	chmod +x "$T/bin/nz-pick"; PATH="$T/bin:$PATH"; details "$2" "$3" "$4"; cat "$T/page"; exit 0
+fi
+
+store_update() {     # prints the version of a newer Store that can be installed here, if there is one
+	line=$(cat_line "$C/apps.tsv" nz-store); [ -n "$line" ] || return 0
+	v=$(cat_field "$line" 2); need=$(cat_field "$line" 11)
+	newer "$v" "$STORE_VERSION" || return 0
+	# made for a newer system than this one: not offered
+	serial=$(sed -n 's/^SERIAL=//p' /etc/nz-release)
+	[ -z "$need" ] || [ "${serial:-0}" -ge "$need" ] 2>/dev/null || return 0
+	echo "$v"
+}
+if [ "${1:-}" = --version ]; then echo "$STORE_VERSION $HERE"; exit 0; fi
+if [ "${1:-}" = --store-update ]; then store_update; exit 0; fi   # headless (tests)
+if [ "${1:-}" = --wanted ]; then wanted; exit 0; fi               # headless (tests)
+if [ "${1:-}" = --outdated ]; then outdated; exit 0; fi           # headless (tests)
+if [ "${1:-}" = --plan ]; then upgrade_plan; exit 0; fi           # headless (tests)
+clear 2>/dev/null
+run "Downloading the lists" $A store refresh || message "The lists could not be downloaded" "Using the saved lists"
+# Packages left from an older system version (or updated in the repository): offer to
+# bring them all to the listed versions in one go.
+offer_update() {
+	upgrade_plan > "$T/plan"
+	[ -s "$T/plan" ] || return 0
+	n=$(awk -F'\t' '$2 != "-"' "$T/plan" | wc -l); m=$(awk -F'\t' '$2 == "-"' "$T/plan" | wc -l)
+	t=$(awk -F'\t' '{ s += $5 } END { print s + 0 }' "$T/plan")
+	{ echo "-Updates"
+	  [ "$n" -gt 0 ] && echo "=$n installed packages have a newer version in the lists."
+	  [ "$m" -gt 0 ] && echo "=$m more come along: what the new versions or installed software need."
+	  printf 'Update now\t%s\tDownloads %s and installs the packages listed below\n' "$(mb "$t")" "$(mb "$t")"
+	  printf 'Later\t\tAsked again the next time the Store starts\n'
+	  echo "-What changes"
+	  # one row per package: title, the versions; the help line names the package and its size
+	  while IFS="$TAB" read -r p have new src size title; do
+		if [ "$have" != - ]; then v="$have → $new"; else v="new $new"; fi
+		printf '%s\t%s\t%s: %s\n' "$title" "$v" "$p" "$(mb "${size:-0}")"
+	  done < "$T/plan"; } > "$T/urows"
+	upd=$(grep -n "^Update now" "$T/urows" | cut -d: -f1); c=$upd
+	while :; do
+		c=$(nz-pick -s "$c" "Store" "↵:choose  ⎋:later" < "$T/urows") || return 0
+		[ "$c" = "$upd" ] && break
+		[ "$c" = "$((upd + 1))" ] && return 0
+		:                                              # a package row: nothing to choose there
+	done
+	run "Updating" $A store upgrade; rc=$?
+	case $rc in
+	0) message "The packages are up to date" ;;
+	3) report "Some packages were not updated" ;;
+	*) report "The update did not finish" ;;
+	esac
+}
+# After an update that left something out: what, and why (from the update's own output).
+report() {
+	{ echo "-$1"
+	  sed -n 's/^Updated \([0-9]* of [0-9]* packages\)\.$/=\1 updated. The rest stay as they are; the Store offers them again when it starts./p' "$LOG"
+	  # one row per package left out; the reason is on the line above the footer
+	  grep '^Not updated: ' "$LOG" | sed 's/^Not updated: //' | while IFS= read -r l; do
+		printf '%s\tnot updated\t%s\n' "${l%% - *}" "${l#* - }"; done
+	  grep -q '^Not updated: ' "$LOG" || printf '%s\t\t\n' "$(why)"
+	  printf 'OK\t\tDetails: %s/upgrade.log\n' "$C"; } > "$T/rrows"
+	# the first package is selected, so its reason shows at once; Enter on any row closes
+	nz-pick -s "$(grep -vn '^[-=]' "$T/rrows" | head -n 1 | cut -d: -f1)" "Store" "↵:ok  ⎋:back" < "$T/rrows" > /dev/null
+}
+# The Store's own update: the apps repository has a newer Store than the one running.
+self_update() {
+	v=$(store_update); [ -n "$v" ] || return 0
+	line=$(cat_line "$C/apps.tsv" nz-store)
+	{ echo "-Store update"
+	  echo "=Store $v is available."
+	  echo "=This is Store $STORE_VERSION."
+	  echo "Update the Store now ($(mb "$(cat_field "$line" 3)"))"; echo "Later"; } > "$T/srows"
+	c=$(nz-pick "Store" "Enter:choose  Esc:later" < "$T/srows") || return 0
+	[ "$c" = 4 ] || return 0
+	if run "Updating the Store" $A store install nz-store; then
+		message "The Store is updated" "It starts again now"
+		rm -rf "$T"; exec /usr/bin/nz-store
+	else message "The Store could not be updated" "$(why)"; fi
+}
+self_update
+offer_update
+sec=1; pos=1
 while :; do
-	clear 2>/dev/null; echo "Store: reading the app list..."
-	build_list
-	n=$(nz-pick -s "$pos" "Store" "Enter:open  F/X:move  Z/C:page  Esc:back" < "$T/rows") || exit 0
+	busy "Reading the list: $(sec_name $sec)"; build_list $sec; idle
+	n=$(nz-pick -t -s "$pos" -T "$TABS" -a "$sec" "Store" "Enter:open  Tab:next  Esc:back" < "$T/rows"); rc=$?
+	if [ $rc = 3 ]; then sec=$((sec % 3 + 1)); pos=1; continue; fi
+	[ $rc = 0 ] || exit 0
 	pos=$n
 	IFS="$TAB" read -r kind pkg <<E2
 $(sed -n "${n}p" "$T/keys")
 E2
 	case "$kind" in
-	refresh) clear 2>/dev/null; $A store refresh || true; pause ;;
-	official|index) details "$kind" "$pkg"; [ $? = 10 ] && pos=1 ;;      # the list changed: back to the top
+	official|index) details "$sec" "$kind" "$pkg"; [ $? = 10 ] && pos=1 ;;      # the list changed: back to the top
 	esac
 done

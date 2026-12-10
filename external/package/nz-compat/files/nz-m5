@@ -4,21 +4,37 @@
 # release .deb files from GitHub (network required) and installs them with dpkg.
 #   nz-m5 install-launcher [VERSION]     APPLaunch (latest release if omitted)
 #   nz-m5 install REPO                   latest .deb of github.com/CardputerZero/REPO
+#   nz-m5 fetch REPO|launcher            download only and print the file's path (Store)
 #   nz-m5 list                           installed M5Stack packages
 set -e
+# fetch(): retries, continues partial files, notices stalls (the Store's downloads)
+if [ -r /usr/lib/nz/nz-store-lib.sh ]; then . /usr/lib/nz/nz-store-lib.sh
+else fetch() { curl -fL --retry 3 -o "$2" "$1"; }; fi
 G=https://github.com/CardputerZero; C=/data/cache/nz-m5; mkdir -p $C
 latest_deb() {  # repo -> URL of newest *_arm64.deb asset
-	tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$G/$1/releases/latest" | sed 's|.*/tag/||')
-	curl -fsSL "$G/$1/releases/expanded_assets/$tag" | grep -o "/CardputerZero/$1/releases/download/[^\"]*_arm64\.deb" | head -n1 | sed 's|^|https://github.com|'
+	tag=$(curl -fsSLI --retry 3 --retry-all-errors -o /dev/null -w '%{url_effective}' "$G/$1/releases/latest" | sed 's|.*/tag/||')
+	curl -fsSL --retry 3 --retry-all-errors "$G/$1/releases/expanded_assets/$tag" | grep -o "/CardputerZero/$1/releases/download/[^\"]*_arm64\.deb" | head -n1 | sed 's|^|https://github.com|'
 }
+# Emulator tests have no network: with /run/nz/store-test (see nz-store-backend) the
+# package of REPO is read from <path>/official/REPO.deb.
+TEST=; [ -s /run/nz/store-test ] && TEST=$(sed -n 1p /run/nz/store-test)
 case "$1" in
+fetch)          # nz-m5 fetch REPO|launcher: download only, print the file's path
+	if [ -n "$TEST" ]; then
+		case "$TEST" in file:///mnt/|file:///mnt/*/) ;; *) echo "refusing test path" >&2; exit 1 ;; esac
+		cp "${TEST#file://}official/$2.deb" "$C/$2.deb"; echo "$C/$2.deb"; exit 0
+	fi
+	if [ "$2" = launcher ]; then url="$G/launcher/releases/download/launcher-latest/applaunch_arm64.deb"
+	else url=$(latest_deb "$2"); fi
+	[ -n "$url" ] || { echo "no arm64 .deb found for $2" >&2; exit 1; }
+	fetch "$url" "$C/${url##*/}.part" && mv "$C/${url##*/}.part" "$C/${url##*/}"; echo "$C/${url##*/}" ;;
 install-launcher)
 	if [ -n "$2" ]; then url="$G/launcher/releases/download/launcher-v$2/applaunch_$2-m5stack1_arm64.deb"
 	else url="$G/launcher/releases/download/launcher-latest/applaunch_arm64.deb"; fi
-	curl -fL --retry 3 -o $C/applaunch.deb "$url"; apt-get install -y $C/applaunch.deb ;;
+	fetch "$url" $C/applaunch.deb.part && mv $C/applaunch.deb.part $C/applaunch.deb; apt-get install -y $C/applaunch.deb ;;
 install)
 	url=$(latest_deb "$2"); [ -n "$url" ] || { echo "no arm64 .deb found for $2" >&2; exit 1; }
-	curl -fL --retry 3 -o "$C/${url##*/}" "$url"; apt-get install -y "$C/${url##*/}" ;;
-list) dpkg-query -W -f='${Package}\t${Version}\t${db:Status-Status}\n' | grep -vE -- '-nz1\b' ;;
+	fetch "$url" "$C/${url##*/}.part" && mv "$C/${url##*/}.part" "$C/${url##*/}"; apt-get install -y "$C/${url##*/}" ;;
+list) dpkg-query -W -f='${Package}\t${Version}\t${db:Status-Abbrev}\n' | grep -v "$(printf '\th')" | grep -v '^nz-' ;;
 *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

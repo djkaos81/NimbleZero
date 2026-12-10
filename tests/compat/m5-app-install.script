@@ -1,0 +1,25 @@
+# An M5Stack app whose install script restarts M5Stack's launcher and whose launcher entry
+# has a relative Exec (czweather 1.2.1; found on hardware 2026-11-26).  Fixture disk:
+# make-fixtures3.sh with czweather's .deb in the pool.  M5Stack's launcher itself is
+# stood in for by a script that sleeps (it cannot be downloaded here).
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh
+W1 the M5 launcher is installed (stand-in) and enabled the way its package does it, NimbleZero's launcher is the chosen one :: mkdir -p /usr/share/APPLaunch/bin /usr/lib/systemd/user /home/zero/.config/systemd/user/default.target.wants && printf '#!/bin/sh\nexec sleep 3000\n' > /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch && chmod 755 /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch && printf '[Unit]\nDescription=APPLaunch\n[Service]\nExecStart=/usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch\nRestart=always\n[Install]\nWantedBy=default.target\n' > /usr/lib/systemd/user/APPLaunch.service && ln -sf /usr/lib/systemd/user/APPLaunch.service /home/zero/.config/systemd/user/default.target.wants/APPLaunch.service && chown -R zero /home/zero/.config && nz-admin set launcher native && nz-admin status | grep '^launcher=native'
+W2 CZ Weather installs; its install script does not start the M5 launcher :: nz-admin store install czweather | tail -n 1; dpkg-query -W czweather && grep -c 'restart APPLaunch.service' /var/lib/dpkg/info/czweather.postinst && sleep 3 && ! pgrep -f M5CardputerZero-APPLaunch
+W3 restart and try-restart of that unit do nothing while NimbleZero's launcher has the screen :: systemctl --user restart APPLaunch.service; systemctl --user try-restart APPLaunch.service; su -s /bin/sh zero -c 'systemctl --user restart APPLaunch.service'; sleep 3; ! pgrep -f M5CardputerZero-APPLaunch && pgrep -x nz-launcher
+# CZ Weather is the first entry of the launcher (sorted by name)
+@key shift shift
+@key z z z r
+@sleep 2
+@shot w-1-launcher
+@key shift
+@key ret
+@sleep 15
+@shot w-2-czweather
+W4 started from the launcher it runs (was: exit status 127), in M5Stack's directory :: p=$(pgrep -f 'APPLaunch/bin/czweather|bin/czweather' | head -n 1); [ -n "$p" ] && readlink /proc/$p/cwd | grep -x /usr/share/APPLaunch && tr '\0' ' ' < /proc/$p/cmdline
+W5 ended, the launcher is back :: pkill -f 'bin/czweather'; sleep 4; ! pgrep -f 'bin/czweather' && pgrep -x nz-launcher
+@key shift
+@key ret
+@sleep 4
+@shot w-3-back
+W6 with the M5 launcher chosen, the same command from an install script restarts it as the user of the screen, once :: pkill -f 'bin/czweather'; nz-admin set launcher m5 && systemctl --user restart APPLaunch.service && sleep 3 && p=$(pgrep -f 'sleep 3000') && echo "$p" | wc -l | grep -x 1 && stat -c %U /proc/$p | grep -x zero && systemctl --user restart APPLaunch.service && sleep 3 && pgrep -f 'sleep 3000' | wc -l | grep -x 1
+W7 try-restart leaves a stopped unit stopped :: systemctl --user stop APPLaunch.service; sleep 2; systemctl --user try-restart APPLaunch.service; sleep 2; ! pgrep -f 'sleep 3000'; r=$?; nz-admin set launcher native; [ $r = 0 ]

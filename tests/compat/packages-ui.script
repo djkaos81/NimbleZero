@@ -1,0 +1,28 @@
+# The Store on the screen: sections with Tab, install confirmed with Enter (base image +
+# fixture disk).  Screenshots: store-sec1..3, store-page, store-done.
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && mkdir -p /home/zero/.local/share/applications && printf '[Desktop Entry]\nType=Application\nName=AAA Store\nExec=nz-store\nTerminal=true\n' > /home/zero/.local/share/applications/aaa.desktop && chown -R 1000:1000 /home/zero/.local
+@key shift
+@key z z z r ret
+@sleep 40
+@shot store-sec1
+V1 the Store starts in "NimbleZero apps" with freshly downloaded lists, as user zero :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline; ls /data/cache/nz-store/; awk '/^Uid:/{print "uid " $2}' /proc/$(pidof nz-pick)/status; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '|-a|1|Store|' && [ -s /data/cache/nz-store/deps.tsv ]
+@key tab
+@sleep 25
+@shot store-sec2
+V2 Tab: "M5Stack apps" :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -o -- '|-a|[123]|Store|'; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '|-a|2|Store|'
+@key tab
+@sleep 12
+@shot store-sec3
+V3 Tab: "Dependencies" :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -o -- '|-a|[123]|Store|'; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '|-a|3|Store|'
+@key ret
+@sleep 6
+@shot store-page
+@key ret
+@sleep 45
+@shot store-done
+V4 Enter on the page installed the first dependency and what it needs :: dpkg-query -W -f='${Package} ${db:Status-Status}\n' nz-camera-tools nz-lib-jpeg-turbo; command -v v4l2-ctl && [ "$(dpkg-query -W -f='${db:Status-Status}' nz-lib-jpeg-turbo)" = installed ]
+@key ret
+@sleep 10
+@key tab
+@sleep 8
+V5 after the install the list is back; Tab wraps to "NimbleZero apps" :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -o -- '|-a|[123]|Store|'; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '|-a|1|Store|'

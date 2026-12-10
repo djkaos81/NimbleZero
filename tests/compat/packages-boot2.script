@@ -1,0 +1,6 @@
+# Second start of the card from packages.script: packages are still there, a package's
+# start script ran; then prepare a "new system image" situation for the next start.
+R1 packages survive a restart :: cat /run/nz/packages-state; dpkg-query -W -f='${Package} ${db:Status-Status}\n' kanstl nz-m5-runtime nz-pulseaudio; [ "$(cat /run/nz/packages-state)" = on ] && [ "$(dpkg-query -W -f='${db:Status-Status}' nz-pulseaudio)" = installed ] && [ -e /usr/share/APPLaunch/applications/kanstl.desktop ]
+R2 the start script of an installed package ran at start :: grep -c pulseaudio /run/nz/rcS-times; pidof pulseaudio; su -s /bin/sh zero -c 'pactl info' | grep 'Server Name'; pidof pulseaudio >/dev/null && su -s /bin/sh zero -c 'pactl info' | grep -q 'Server Name'
+R3 no rebase happened (same image) :: ls /run/nz/; [ ! -e /run/nz/packages-rebased ]
+R4 prepare: pretend the image changed; a package file that shadows a system file, and a whiteout hiding one :: echo other > /data/packages/base-id; echo shadow > /data/packages/etc/upper/hostname; mknod /data/packages/etc/upper/issue c 0 0; printf '/etc/hostname\n' >> /data/packages/var/dpkg-db/upper/info/kanstl.list; sync; ls -la /data/packages/etc/upper/ | head -8; [ -c /data/packages/etc/upper/issue ]

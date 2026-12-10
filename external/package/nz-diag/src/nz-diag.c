@@ -4,7 +4,9 @@
  *
  * A small keyboard-driven status / hardware-probe UI that talks to the kernel
  * through standard interfaces only: fbdev (the DRM fbdev emulation of the SPI
- * LCD), evdev, sysfs and procfs.  It is not a launcher.
+ * LCD), evdev, sysfs and procfs.  Its screens are the kit's (sdk/nzui); the
+ * boot-time modes (--activate, --keymap, --report, --bench) use the framebuffer
+ * directly and need no font.
  *
  *   nz-diag              interactive UI on the LCD
  *   nz-diag --report     print the hardware probe report to stdout and exit
@@ -14,8 +16,9 @@
  *   nz-diag --bench      framebuffer fill benchmark (mmap and write() paths), exit
  *   NZ_FB=/dev/fbN       framebuffer to use; NZ_FB_WRITE=1  flush with write()
  *
- * Keys: 1-5 or Left/Right/Tab = page, S = save report to /boot/nz-logs,
- *       +/- = backlight, Esc or Q = quit to shell.
+ * Keys: Tab, Left/Right or 1-5 = page, F/X = scroll, S = save report to /boot/nz-logs,
+ *       B = speed test (Display), +/- = backlight, Q or Esc twice = leave.  On the Keys
+ *       page every key is a test; Esc goes back to the first page.
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -42,11 +45,14 @@
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
-#include <linux/font.h>
 #include <linux/keyboard.h>
 #include <termios.h>
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
+#define NZUI_IMPLEMENTATION
+#define NZUI_KIT_IMPLEMENTATION
+#include "nzui.h"
+#include "nzui_kit.h"
 #include "nz_keymap.h"
 
 /* ---------- framebuffer ---------- */
@@ -155,23 +161,6 @@ static void rect(int x, int y, int w, int h, uint16_t c)
 	for (int j = y < 0 ? 0 : y; j < y + h && j < fb.h; j++)
 		for (int i = x < 0 ? 0 : x; i < x + w && i < fb.w; i++)
 			fb.back[j * fb.w + i] = c;
-}
-
-static void glyph(int x, int y, unsigned char ch, uint16_t c)
-{
-	const unsigned char *g = (const unsigned char *)font_6x8.data + ch * 8;
-	for (int j = 0; j < 8; j++)
-		for (int i = 0; i < 6; i++)
-			if ((g[j] & (0x80 >> i)) && x + i >= 0 && x + i < fb.w && y + j >= 0 && y + j < fb.h)
-				fb.back[(y + j) * fb.w + x + i] = c;
-}
-
-__attribute__((format(printf, 4, 5)))
-static void text(int x, int y, uint16_t c, const char *fmt, ...)
-{
-	char buf[160]; va_list ap;
-	va_start(ap, fmt); vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
-	for (char *p = buf; *p; p++, x += 6) glyph(x, y, (unsigned char)*p, c);
 }
 
 /* ---------- small sysfs helpers ---------- */
@@ -288,101 +277,112 @@ static int report(FILE *f)
 	return missing;
 }
 
-/* ---------- input ---------- */
-#define MAXIN 16
-static struct pollfd in[MAXIN]; static int nin;
-static void input_open(void)
-{
-	DIR *d = opendir("/dev/input"); struct dirent *e; char p[280];
-	for (int i = 0; i < nin; i++) close(in[i].fd);
-	nin = 0;
-	if (!d) return;
-	while ((e = readdir(d)) && nin < MAXIN) {
-		if (strncmp(e->d_name, "event", 5)) continue;
-		snprintf(p, sizeof(p), "/dev/input/%s", e->d_name);
-		int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-		if (fd >= 0) { in[nin].fd = fd; in[nin].events = POLLIN; nin++; }
-	}
-	closedir(d);
-}
-
-/* ---------- pages ---------- */
+/* ---------- pages: screens of the kit (sdk/nzui/nzui_kit.h, STYLE.md) ---------- */
 static int page, quit;
 static unsigned char seen[KEY_MAX / 8 + 1]; static int nseen, lastcode = -1, lastval; static long nevents;
 static double t_start, t_first, last_latency_ms;
 static double bench_fps, bench_mbs;
+static const char *const page_names[] = { "Status", "Hardware", "Keys", "Display", "Log" };
+#define NPAGES 5
+static int cy, scroll;                                    /* next text line; first line shown */
+static char note[64];                                     /* a message in the footer */
+#define TOP_Y (NZK_TITLE_H + NZK_TABS_H + 2)
+#define LINES ((NZK_FOOT_Y - TOP_Y) / NZK_ROW_H)
 
-static void header(const char *title)
+static void header(void)
 {
-	rect(0, 0, fb.w, 10, C_HEAD);
-	text(2, 1, C_FG, "NZ diag %d/5 %s", page + 1, title);
-	text(fb.w - 6 * 12 - 2, 1, C_FG, "1-5 S Q:quit");
+	nzk_begin(); nzk_title("Diagnostics", NULL); nzk_tabrow(page_names, NPAGES, page); cy = TOP_Y;
 }
-
+/* one line of a page, cut to the screen width; lines above `scroll` are skipped */
+static void line(uint16_t c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void line(uint16_t c, const char *fmt, ...)
+{
+	static int n; char b[256]; va_list ap;
+	if (cy == TOP_Y) n = 0;
+	if (n++ < scroll || cy + nzui_ch > NZK_FOOT_Y) return;
+	va_start(ap, fmt); vsnprintf(b, sizeof(b), fmt, ap); va_end(ap);
+	nzk_text(4, cy, c, NZK_COLS - 1, b); cy += NZK_ROW_H;
+}
 static void bar(int x, int y, int w, int h, int pct, uint16_t c)
 {
-	rect(x, y, w, h, C_DIM); rect(x + 1, y + 1, w - 2, h - 2, C_BG);
-	rect(x + 1, y + 1, (w - 2) * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100, h - 2, c);
+	nzui_rect(x, y, w, h, NZK_MUTED); nzui_rect(x + 1, y + 1, w - 2, h - 2, NZK_BG);
+	nzui_rect(x + 1, y + 1, (w - 2) * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100, h - 2, c);
 }
 
 static void page_status(void)
 {
-	struct sysinfo si; struct utsname u; char b[128], ps[64] = ""; int y = 13;
+	struct sysinfo si; struct utsname u; char b[128], ps[64] = ""; int bx = nzui_w - 8 * nzui_cw - 6;
 	struct ifaddrs *ifa, *i;
-	header("status"); sysinfo(&si); uname(&u);
-	text(2, y, C_FG, "%s  up %ldm%02lds  load %.2f", u.release, si.uptime / 60, si.uptime % 60, si.loads[0] / 65536.0); y += 10;
+	sysinfo(&si); uname(&u);
+	line(NZK_TEXT, "Linux %s, up %ldm%02lds", u.release, si.uptime / 60, si.uptime % 60);
+	line(NZK_TEXT, "load %.2f", si.loads[0] / 65536.0);
 	long tot = si.totalram * si.mem_unit >> 10, avail = 0; FILE *f = fopen("/proc/meminfo", "r");
 	if (f) { while (fgets(b, sizeof(b), f)) if (sscanf(b, "MemAvailable: %ld", &avail) == 1) break; fclose(f); }
-	text(2, y, C_FG, "mem  %ld/%ld MiB used", (tot - avail) >> 10, tot >> 10);
-	bar(190, y, 126, 8, tot ? (int)((tot - avail) * 100 / tot) : 0, C_OK); y += 10;
+	if (!scroll) bar(bx, cy, 8 * nzui_cw, nzui_ch, tot ? (int)((tot - avail) * 100 / tot) : 0, NZK_GREEN);
+	line(NZK_TEXT, "memory %ld of %ld MiB", (tot - avail) >> 10, tot >> 10);
 	long temp = rdl("/sys/class/thermal/thermal_zone0/temp", -1), freq = rdl("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", -1);
 	rd("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", b, sizeof(b));
-	text(2, y, C_FG, "cpu  %ld.%ldC  %ld MHz  %s", temp / 1000, temp % 1000 / 100, freq / 1000, b); y += 10;
+	line(NZK_TEXT, "CPU %ld.%ld C, %ld MHz, %s", temp / 1000, temp % 1000 / 100, freq / 1000, b);
 	if (sys_find("/sys/class/power_supply", "type", "Battery", ps, sizeof(ps))) {
 		char p[160]; long cap, uv, ua;
 		snprintf(p, sizeof(p), "/sys/class/power_supply/%s/capacity", ps); cap = rdl(p, -1);
 		snprintf(p, sizeof(p), "/sys/class/power_supply/%s/voltage_now", ps); uv = rdl(p, 0);
 		snprintf(p, sizeof(p), "/sys/class/power_supply/%s/current_now", ps); ua = rdl(p, 0);
 		snprintf(p, sizeof(p), "/sys/class/power_supply/%s/status", ps); rd(p, b, sizeof(b));
-		text(2, y, C_FG, "batt %ld%% %ld.%02ldV %ldmA %s", cap, uv / 1000000, uv % 1000000 / 10000, ua / 1000, b);
-		bar(230, y, 86, 8, (int)cap, cap < 20 ? C_BAD : C_OK);
-	} else text(2, y, C_WARN, "batt (no fuel gauge)");
-	y += 10;
+		if (cy == TOP_Y + 3 * NZK_ROW_H && !scroll) bar(bx, cy, 8 * nzui_cw, nzui_ch, (int)cap, cap < 20 ? NZK_RED : NZK_GREEN);
+		line(NZK_TEXT, "battery %ld%%, %ld.%02ld V, %ld mA", cap, uv / 1000000, uv % 1000000 / 10000, ua / 1000);
+		line(NZK_MUTED, "  %s", b);
+	} else line(NZK_HI, "battery: no fuel gauge");
+	int nets = 0;
 	if (!getifaddrs(&ifa)) {
-		for (i = ifa; i && y < fb.h - 28; i = i->ifa_next) {
+		for (i = ifa; i; i = i->ifa_next) {
 			if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || (i->ifa_flags & IFF_LOOPBACK)) continue;
 			inet_ntop(AF_INET, &((struct sockaddr_in *)i->ifa_addr)->sin_addr, b, sizeof(b));
-			text(2, y, C_OK, "net  %s %s", i->ifa_name, b); y += 10;
+			line(NZK_GREEN, "network %s %s", i->ifa_name, b); nets++;
 		}
 		freeifaddrs(ifa);
 	}
-	if (y < 63) { text(2, y, C_DIM, "net  no IPv4 address (see /boot/wifi.conf.example)"); y += 10; }
+	if (!nets) line(NZK_MUTED, "network: no IPv4 address");
 	rd("/etc/nz-release", b, sizeof(b));
-	for (char *l = strtok(b, "\n"); l && y < fb.h - 18; l = strtok(NULL, "\n")) { text(2, y, C_DIM, "%.52s", l); y += 9; }
-	text(2, fb.h - 9, C_DIM, "first frame %.0f ms after exec, key->frame %.1f ms", (t_first - t_start) * 1e3, last_latency_ms);
+	for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) line(NZK_MUTED, "%s", l);
+	line(NZK_MUTED, "first frame %.0f ms, key to frame %.1f ms", (t_first - t_start) * 1e3, last_latency_ms);
 }
 
 static void page_hw(void)
 {
-	header("hardware"); run_probes();
+	run_probes();
 	for (int i = 0; i < nprobe; i++) {
-		struct probe *p = &probes[i]; int col = i / 8, row = i % 8;
-		int x = 2 + col * 160, y = 13 + row * 19;
-		rect(x, y + 1, 5, 6, p->ok ? C_OK : p->optional ? C_WARN : C_BAD);
-		text(x + 8, y, C_FG, "%s", p->name);
-		text(x + 8, y + 9, p->ok ? C_DIM : p->optional ? C_WARN : C_BAD, "%.24s", p->detail);
+		struct probe *p = &probes[i];
+		int y = cy;
+		line(NZK_TEXT, "  %-14s %s", p->name, p->detail);
+		if (y != cy) nzui_rect(4, y + 1, nzui_cw - 3, nzui_ch - 2, p->ok ? NZK_GREEN : p->optional ? NZK_HI : NZK_RED);
 	}
 }
 
 static void page_keys(void)
 {
-	header("keyboard");
-	text(2, 14, C_FG, "press every key; distinct keys seen: %d", nseen);
-	text(2, 26, C_FG, "events: %ld   last: code %d (0x%x) %s", nevents, lastcode, lastcode < 0 ? 0 : lastcode,
-	     lastval == 0 ? "up" : lastval == 1 ? "down" : "repeat");
-	for (int c = 0, n = 0; c < KEY_MAX; c++)
-		if (seen[c / 8] & (1 << (c % 8))) { text(2 + (n % 13) * 24, 42 + (n / 13) * 9, C_OK, "%3d", c); n++; }
-	text(2, fb.h - 9, C_DIM, "Fn/Sym layers and LEDs are handled by the driver");
+	char b[256]; int n = 0, k = 0;
+	line(NZK_TEXT, "Press every key. Different keys: %d", nseen);
+	line(NZK_TEXT, "events %ld, last: %d %s", nevents, lastcode, lastval == 0 ? "up" : lastval == 1 ? "down" : "repeat");
+	b[0] = 0;
+	for (int c = 0; c < KEY_MAX; c++)
+		if (seen[c / 8] & (1 << (c % 8))) {
+			k += snprintf(b + k, sizeof(b) - (size_t)k, "%4d", c);
+			if (++n % ((NZK_COLS - 1) / 4) == 0 || k > (int)sizeof(b) - 8) { line(NZK_GREEN, "%s", b); k = 0; b[0] = 0; }
+		}
+	if (k) line(NZK_GREEN, "%s", b);
+	line(NZK_MUTED, "Fn and Sym layers come from the driver.");
+}
+
+/* the same fill test as --bench, through the kit's own screen copy */
+static void bench_ui(void)
+{
+	double t0 = now_s(), t; long frames = 0;
+	while ((t = now_s()) - t0 < 1.5) {
+		nzui_clear(RGB((frames * 7) & 255, (frames * 13) & 255, (frames * 29) & 255)); nzui_flush(); frames++;
+	}
+	bench_fps = frames / (t - t0);
+	bench_mbs = bench_fps * nzui_w * nzui_h * 2 / 1e6;
 }
 
 static void bench(void)
@@ -449,35 +449,40 @@ out:
 static void page_display(void)
 {
 	static const uint16_t cols[] = { RGB(255,255,255), RGB(255,255,0), RGB(0,255,255), RGB(0,255,0), RGB(255,0,255), RGB(255,0,0), RGB(0,0,255), RGB(0,0,0) };
-	header("display");
-	for (int i = 0; i < 8; i++) rect(i * fb.w / 8, 12, fb.w / 8 + 1, 50, cols[i]);
-	for (int x = 0; x < fb.w; x++) {
-		int v = x * 255 / (fb.w - 1);
-		rect(x, 64, 1, 12, RGB(v, 0, 0)); rect(x, 76, 1, 12, RGB(0, v, 0)); rect(x, 88, 1, 12, RGB(0, 0, v)); rect(x, 100, 1, 12, RGB(v, v, v));
+	int y0 = cy, hb = 4 * nzui_ch, hg = nzui_ch + 2;
+	for (int i = 0; i < 8; i++) nzui_rect(i * nzui_w / 8, y0, nzui_w / 8 + 1, hb, cols[i]);
+	for (int x = 0; x < nzui_w; x++) {
+		int v = x * 255 / (nzui_w - 1), y = y0 + hb;
+		nzui_rect(x, y, 1, hg, RGB(v, 0, 0)); nzui_rect(x, y + hg, 1, hg, RGB(0, v, 0));
+		nzui_rect(x, y + 2 * hg, 1, hg, RGB(0, 0, v)); nzui_rect(x, y + 3 * hg, 1, hg, RGB(v, v, v));
 	}
-	rect(0, 114, fb.w, 1, C_FG); rect(0, fb.h - 1, fb.w, 1, C_FG); rect(0, 114, 1, fb.h - 114, C_FG); rect(fb.w - 1, 114, 1, fb.h - 114, C_FG);
-	text(4, 118, C_FG, "%s %dx%d %dbpp stride %d", fb.name, fb.w, fb.h, fb.bpp, fb.stride);
-	text(4, 128, C_FG, "B = benchmark   +/- = backlight");
-	if (panel_fps > 0) text(4, 140, C_OK, "panel: %.1f full frames/s over SPI", panel_fps);
-	else if (panel_err[0]) text(4, 140, C_WARN, "panel: not measured (%s)", panel_err);
-	if (bench_fps > 0) text(4, 152, C_DIM, "memory copy only: %.0f frames/s", bench_fps);
+	cy = y0 + hb + 4 * hg + 2;
+	line(NZK_TEXT, "%dx%d, B: speed test, +/-: backlight", nzui_w, nzui_h);
+	if (panel_fps > 0) line(NZK_GREEN, "panel: %.1f full frames/s over SPI", panel_fps);
+	else if (panel_err[0]) line(NZK_HI, "panel: not measured (%s)", panel_err);
+	if (bench_fps > 0) line(NZK_MUTED, "memory copy only: %.0f frames/s", bench_fps);
 }
 
 static void page_log(void)
 {
-	static char buf[16384]; int n, lines = (fb.h - 12) / 8;
-	header("kernel log");
+	static char buf[16384]; int n, lines = LINES;
 	n = klogctl(3 /* SYSLOG_ACTION_READ_ALL */, buf, sizeof(buf) - 1);
-	if (n <= 0) { text(2, 14, C_WARN, "klogctl: %s", strerror(errno)); return; }
+	if (n <= 0) { line(NZK_RED, "klogctl: %s", strerror(errno)); return; }
 	buf[n] = 0;
 	char *p = buf + n;
-	for (int l = 0; l <= lines && p > buf; l++) { p--; while (p > buf && p[-1] != '\n') p--; }
-	for (int y = 12; *p && y < fb.h - 7; y += 8) {
-		char *e = strchrnul(p, '\n'), *s = p;
+	for (int l = 0; l <= lines + scroll && p > buf; l++) { p--; while (p > buf && p[-1] != '\n') p--; }
+	int save = scroll; scroll = 0;                   /* here scroll means: lines further back */
+	for (int l = 0; *p && l < lines; l++) {
+		char *e = strchrnul(p, '\n'), *s = p, b[160];
+		double ts = -1;
 		if (*s == '<') { char *q = strchr(s, '>'); if (q && q < e) s = q + 1; }
-		text(2, y, strstr(s, "rror") || strstr(s, "fail") ? C_BAD : C_FG, "%.*s", (int)(e - s > 53 ? 53 : e - s), s);
+		if (*s == '[') { char *q = strchr(s, ']'); if (q && q < e) { ts = atof(s + 1); s = q + 1; while (*s == ' ') s++; } }
+		if (ts >= 0) snprintf(b, sizeof(b), "%5.0f %.*s", ts, (int)(e - s > 140 ? 140 : e - s), s);   /* seconds since start */
+		else snprintf(b, sizeof(b), "%.*s", (int)(e - s > 150 ? 150 : e - s), s);
+		line(strstr(b, "rror") || strstr(b, "fail") ? NZK_RED : NZK_TEXT2, "%s", b);
 		p = *e ? e + 1 : e;
 	}
+	scroll = save;
 }
 
 static void backlight(int delta)
@@ -495,15 +500,16 @@ static void backlight(int delta)
 
 static void save_report(void)
 {
-	FILE *f; mkdir("/boot/nz-logs", 0755);
-	f = fopen("/boot/nz-logs/diag-report.txt", "w");
-	if (!f) f = fopen("/tmp/diag-report.txt", "w");
-	if (f) { report(f); fclose(f); sync(); }
+	FILE *f; const char *where = "/boot/nz-logs/diag-report.txt";
+	mkdir("/boot/nz-logs", 0755);
+	if (!(f = fopen(where, "w"))) f = fopen(where = "/tmp/diag-report.txt", "w");
+	if (f) { report(f); fclose(f); sync(); snprintf(note, sizeof(note), "saved %s", where); }
+	else snprintf(note, sizeof(note), "report not saved: %s", strerror(errno));
 }
 
 static void draw(void)
 {
-	rect(0, 0, fb.w, fb.h, C_BG);
+	header();
 	switch (page) {
 	case 0: page_status(); break;
 	case 1: page_hw(); break;
@@ -511,18 +517,21 @@ static void draw(void)
 	case 3: page_display(); break;
 	default: page_log(); break;
 	}
-	fb_flush();
+	nzk_footer(note[0] ? note : page == 2 ? "Esc:back  (all other keys: test)" : page == 3 ? "Tab:page  B:speed  +/-:light  Q:leave" : "Tab:page  F/X:scroll  S:save  Q:leave");
+	nzk_end();
 }
 
 static void key(int code)
 {
+	note[0] = 0;
 	switch (code) {
-	case KEY_ESC: case KEY_Q: quit = 1; break;
-	case KEY_1: case KEY_2: case KEY_3: case KEY_4: case KEY_5: page = code - KEY_1; break;
-	case KEY_RIGHT: case KEY_TAB: case KEY_SPACE: page = (page + 1) % 5; break;
-	case KEY_LEFT: page = (page + 4) % 5; break;
+	case KEY_1: case KEY_2: case KEY_3: case KEY_4: case KEY_5: page = code - KEY_1; scroll = 0; break;
+	case KEY_RIGHT: case KEY_TAB: page = (page + 1) % NPAGES; scroll = 0; break;
+	case KEY_LEFT: page = (page + NPAGES - 1) % NPAGES; scroll = 0; break;
+	case KEY_UP: case KEY_F: if (scroll > 0) scroll--; break;
+	case KEY_DOWN: case KEY_X: if (scroll < 200) scroll++; break;
 	case KEY_S: save_report(); break;
-	case KEY_B: if (page == 3) { bench(); bench_panel(); fb_activate(fb.fd); } break;
+	case KEY_B: if (page == 3) { bench_ui(); bench_panel(); } break;
 	case KEY_EQUAL: case KEY_KPPLUS: case KEY_BRIGHTNESSUP: backlight(1); break;
 	case KEY_MINUS: case KEY_KPMINUS: case KEY_BRIGHTNESSDOWN: backlight(-1); break;
 	}
@@ -550,8 +559,18 @@ static int load_keymap(void)
 			if (ioctl(fd, KDSKBENT, &e) || ioctl(fd, KDGKBENT, &e) || e.kb_value != want) err++; else n++;
 		}
 	}
+	/* Print Screen (KEY_SYSRQ, Fn+J) is the screenshot key.  The default console map makes
+	 * it Ctrl+\, which sends SIGQUIT to the program on the console (launcher, Options, a
+	 * terminal app): on the console it does nothing.  Alt+SysRq is handled by the kernel
+	 * before the keymap and is not affected. */
+	for (int tab = 0; tab < 16; tab++) {
+		struct kbentry e = { .kb_table = tab, .kb_index = KEY_SYSRQ };
+		if (ioctl(fd, KDGKBENT, &e) || e.kb_value == K_NOSUCHMAP || e.kb_value == K_HOLE) continue;
+		e.kb_value = K_HOLE;
+		if (ioctl(fd, KDSKBENT, &e) || ioctl(fd, KDGKBENT, &e) || e.kb_value != K_HOLE) err++; else n++;
+	}
 	close(fd);
-	printf("sym keymap: %u keys, %d entries set, %d errors\n", (unsigned)NZ_SYM_KEYS, n, err);
+	printf("sym keymap: %u keys and Print Screen, %d entries set, %d errors\n", (unsigned)NZ_SYM_KEYS, n, err);
 	return err ? 1 : 0;
 }
 
@@ -564,50 +583,35 @@ int main(int argc, char **argv)
 		if (fb_open()) return 100;
 		printf("%s %dx%d/%d activated\n", fb.name, fb.w, fb.h, fb.bpp); return 0;
 	}
-	if (fb_open()) { fprintf(stderr, "nz-diag: no usable framebuffer (set NZ_FB)\n"); report(stderr); return 100; }
-	fb_use_write = getenv("NZ_FB_WRITE") != NULL;
 	if (argc > 1 && !strcmp(argv[1], "--bench")) {
+		if (fb_open()) { fprintf(stderr, "nz-diag: no usable framebuffer (set NZ_FB)\n"); report(stderr); return 100; }
+		fb_use_write = getenv("NZ_FB_WRITE") != NULL;
 		bench(); printf("fb=%s %dx%d bpp=%d mmap_fill_fps=%.1f", fb.name, fb.w, fb.h, fb.bpp, bench_fps);
 		fb_use_write = 1; bench(); printf(" write_fill_fps=%.1f", bench_fps);
 		bench_panel(); printf(" panel_fps=%.1f %s\n", panel_fps, panel_err); fb_activate(fb.fd); return 0;
 	}
-	int tty = open("/dev/tty", O_RDWR | O_CLOEXEC);
-	if (tty >= 0) ioctl(tty, KDSETMODE, KD_GRAPHICS);     /* stop fbcon drawing over us */
-	input_open();
+	/* interactive: the kit's screens.  Key events are read raw (nzui_poll), so that the
+	 * Keys page sees every key as the driver sends it. */
+	if (nzui_init("nz-diag")) { fprintf(stderr, "nz-diag: no display\n"); return 100; }
 	draw(); t_first = now_s();
 	FILE *st = fopen("/run/nz-diag.stats", "w");
 	if (st) { fprintf(st, "first_frame_ms=%.1f\n", (t_first - t_start) * 1e3); fclose(st); }
-	draw();
-	double next = now_s() + 1.0, rescan = now_s() + 3.0;
 	while (!quit) {
-		int to = (int)((next - now_s()) * 1000); if (to < 0) to = 0;
-		int r = poll(in, nin, to), dirty = 0; double t_ev = now_s();
-		if (r > 0) {
-			struct input_event ev[16];
-			for (int i = 0; i < nin; i++) {
-				ssize_t n;
-				if (!(in[i].revents & POLLIN)) continue;
-				while ((n = read(in[i].fd, ev, sizeof(ev))) > 0)
-					for (unsigned k = 0; k < n / sizeof(ev[0]); k++) {
-						if (ev[k].type != EV_KEY) continue;
-						nevents++; lastcode = ev[k].code; lastval = ev[k].value; dirty = 1;
-						if (ev[k].code < KEY_MAX && !(seen[ev[k].code / 8] & (1 << (ev[k].code % 8)))) { seen[ev[k].code / 8] |= 1 << (ev[k].code % 8); nseen++; }
-						if (ev[k].value == 1 && page != 2) key(ev[k].code);
-						else if (ev[k].value == 1 && (ev[k].code == KEY_ESC)) key(ev[k].code);
-						else if (ev[k].value == 1 && page == 2 && ev[k].code >= KEY_1 && ev[k].code <= KEY_5 && nseen > 40) key(ev[k].code);
-					}
+		struct nzui_event ev; int r = nzui_poll(&ev, 1000); double t_ev = now_s();
+		if (r < 0) break;
+		if (r == 1) {
+			nevents++; lastcode = ev.key; lastval = ev.value;
+			if (ev.key >= 0 && ev.key < KEY_MAX && !(seen[ev.key / 8] & (1 << (ev.key % 8)))) { seen[ev.key / 8] |= 1 << (ev.key % 8); nseen++; }
+			if (ev.value) {
+				int k = ev.key == KEY_GRAVE ? KEY_ESC : ev.key;
+				if (page == 2) { if (k == KEY_ESC && ev.value == 1) { page = 0; scroll = 0; } }   /* every other key is a test */
+				else if (ev.value == 1 && (k == KEY_ESC || k == KEY_Q) && nzk_leave(k)) quit = 1;
+				else if (ev.value == 1 || k == KEY_UP || k == KEY_DOWN || k == KEY_F || k == KEY_X) key(k);
 			}
 		}
-		if (dirty || now_s() >= next) {
-			draw();
-			if (dirty) last_latency_ms = (now_s() - t_ev) * 1e3;
-			next = now_s() + 1.0;
-		}
-		if (now_s() >= rescan) { input_open(); rescan = now_s() + 3.0; }
+		draw();
+		if (r == 1) last_latency_ms = (now_s() - t_ev) * 1e3;
 	}
-	rect(0, 0, fb.w, fb.h, C_BG); fb_flush();
-	/* Keys pressed while the UI was up also went to the tty's line buffer; without this
-	 * the next program on the console (login, a shell script) reads them as its input. */
-	if (tty >= 0) { ioctl(tty, KDSETMODE, KD_TEXT); tcflush(tty, TCIFLUSH); close(tty); }
+	nzui_quit();
 	return 0;
 }

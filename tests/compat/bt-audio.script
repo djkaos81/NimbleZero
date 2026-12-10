@@ -1,0 +1,58 @@
+# Bluetooth audio (package nz-pipewire-bluetooth): installed from Options > Connections,
+# PipeWire restarted with its Bluetooth plugin, a new output gets the system volume.  The
+# emulator has no Bluetooth controller: what can be seen is that the plugin loads and
+# WirePlumber's Bluetooth monitor starts without errors.  Fixture disk: nz-pipewire,
+# nz-bluez, nz-pipewire-bluetooth and what they need from the cut set (made by hand from
+# its Packages, see docs/results/next-dev30).
+the Store reads the disk; PipeWire and Bluetooth installed, Bluetooth on :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh > /dev/null && nz-admin store install nz-pipewire 2>&1 | tail -n 1; nz-admin store install nz-bluez 2>&1 | tail -n 1; nz-admin bluetooth on; sleep 3; pidof wireplumber && pgrep -x bluetoothd
+A0 before: no Bluetooth plugin; WirePlumber leaves Bluetooth alone :: [ ! -e /usr/lib/spa-0.2/bluez5/libspa-bluez5.so ] && ! grep -qi bluez /tmp/nz-pipewire.log
+@key shift shift
+@key z z z r
+@key o
+@sleep 7
+@key shift
+@sleep 1
+@key tab
+@sleep 6
+@key shift
+@key x x x x x
+@sleep 2
+@shot bta-1-row
+A1 Connections, row 6: Sound output; Bluetooth audio not installed, Enter installs it :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|2|'
+@key shift
+@key ret
+@sleep 4
+@shot bta-2-confirm
+A2 the question names the package and its size :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '--confirm|Bluetooth audio|Headphones need nz-pipewire-bluetooth.|Download [0-9.]* [KM]B and install it?|install'
+@key shift
+@key ret
+A3 installed; PipeWire started again with the plugin :: i=0; while [ $i -lt 60 ] && ! pgrep -f 'nz-pick --message' >/dev/null; do sleep 2; i=$((i+1)); done; dpkg-query -W nz-pipewire-bluetooth && ls /usr/lib/spa-0.2/bluez5/ && pidof wireplumber && pactl info | grep -i 'server name'
+@shot bta-3-done
+A4 the message says so :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Bluetooth audio is installed'
+A5 WirePlumber has the Bluetooth plugin loaded; no errors about it in the log :: sleep 3; grep -i -E 'bluez|bluetooth' /tmp/nz-pipewire.log | head -n 12; grep -q 'libspa-bluez5.so' /proc/$(pidof wireplumber)/maps && ! grep -i -E 'bluez.*(error|fail)|(error|fail).*bluez' /tmp/nz-pipewire.log | grep -v -i upower
+@key shift
+@key ret
+@sleep 3
+@shot bta-4-row-after
+A7 back in Connections :: i=0; until tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|2|' || [ $i -ge 10 ]; do sleep 1; i=$((i+1)); done; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|2|'
+@key shift
+@key ret
+@sleep 4
+@shot bta-5-outputs
+A8 Enter now opens the list of outputs :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline; tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q '|Sound output|'
+@key shift
+@key esc
+@sleep 2
+V1 the volume follower runs :: pgrep -f S51nz-sink-volume >/dev/null || cat /run/nz-sink-volume.pid; [ -e /run/nz-sink-volume.pid ] && kill -0 "$(cat /run/nz-sink-volume.pid)"
+V2 a new output gets the system volume (30 %), not full volume :: nz-admin set volume 30; sleep 1; pactl load-module module-null-sink sink_name=nztest > /tmp/mod; sleep 4; pactl get-sink-volume nztest; cat /tmp/nz-sink-volume.log; pactl get-sink-volume nztest | grep -q ' 30%'
+V3 at volume 0 a new output is muted :: nz-admin set volume 0; pactl unload-module "$(cat /tmp/mod)"; pactl load-module module-null-sink sink_name=nztest2 > /tmp/mod2; sleep 4; pactl get-sink-mute nztest2; pactl get-sink-mute nztest2 | grep -q yes; pactl unload-module "$(cat /tmp/mod2)"; nz-admin set volume 70
+O1 outputs: a speaker plays; nz-admin names it "Speaker" and says it is in use :: pactl load-module module-null-sink sink_name=alsa_output.nzspk > /tmp/m-spk; sleep 3; nz-admin audio output alsa_output.nzspk; (pacat --raw /dev/zero > /dev/null 2>&1 &) ; sleep 2; nz-admin audio outputs; nz-admin audio outputs | grep -qx "$(printf 'alsa_output.nzspk\tyes\tSpeaker')" && pactl list short sink-inputs | grep -q .
+O2 headphones connect (a sink named like Bluez's): they become the output, the sound moves there, the title bar's mark appears :: pactl load-module module-null-sink sink_name=bluez_output.nztest sink_properties=device.description=Test-Headphones > /tmp/m-bt; sleep 5; tail -n 3 /tmp/nz-sink-volume.log; pactl get-default-sink; nz-admin audio outputs; [ "$(pactl get-default-sink)" = bluez_output.nztest ] && nz-admin audio outputs | grep -qx "$(printf 'bluez_output.nztest\tyes\tTest-Headphones')" && [ -e /run/nz/bt-audio ] && pactl list short sink-inputs | awk '{print $2}' | grep -qx "$(pactl list short sinks | awk '$2 == "bluez_output.nztest" {print $1}')" && nz-admin status | grep -x 'output=Test-Headphones'
+O3 by hand back to the speaker; the sound follows :: nz-admin audio output alsa_output.nzspk; sleep 1; [ "$(pactl get-default-sink)" = alsa_output.nzspk ] && pactl list short sink-inputs | awk '{print $2}' | grep -qx "$(pactl list short sinks | awk '$2 == "alsa_output.nzspk" {print $1}')"
+O4 headphones gone: the mark goes, the speaker plays :: nz-admin audio output bluez_output.nztest; pactl unload-module "$(cat /tmp/m-bt)"; sleep 3; tail -n 1 /tmp/nz-sink-volume.log; pactl get-default-sink; [ ! -e /run/nz/bt-audio ] && [ "$(pactl get-default-sink)" != bluez_output.nztest ] && pactl list short sink-inputs | grep -q .
+O5 an unknown sink is refused :: nz-admin audio output nosuchsink 2>&1; r=$?; killall pacat; pactl unload-module "$(cat /tmp/m-spk)"; [ $r != 0 ]
+B1 with Bluetooth switched off, PipeWire starts again and plays :: nz-admin bluetooth off; ! pgrep -x bluetoothd; /etc/init.d/S50pipewire restart; i=0; while ! pactl info >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; sleep 3; pidof wireplumber && pactl info | grep -qi "server name" && grep -q libspa-bluez5.so /proc/$(pidof wireplumber)/maps; r=$?; nz-admin bluetooth on; sleep 2; [ $r = 0 ]
+R1 removing it leaves PipeWire working :: nz-admin store remove nz-pipewire-bluetooth 2>&1 | tail -n 1; ! dpkg-query -W nz-pipewire-bluetooth 2>/dev/null; /etc/init.d/S50pipewire restart; i=0; while ! pactl info >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; pactl info | grep -qi 'server name' && [ ! -e /usr/lib/spa-0.2/bluez5/libspa-bluez5.so ]
+@key shift
+@key esc
+@sleep 2

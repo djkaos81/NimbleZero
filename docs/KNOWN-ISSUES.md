@@ -1,5 +1,23 @@
 # Known issues, limitations and remaining risks
 
+## v0.2.0: what does not work
+
+Evidence: **hw** = reported from a real device by the project owner; **emu** = emulator
+only. Numbers refer to `BUG-LIST.md`.
+
+| Area | Issue | Way around | Evidence |
+|---|---|---|---|
+| Bluetooth | Audio stutters and pairing is unreliable while Wi-Fi is connected: the chip shares one radio between the two (B30). Even with Wi-Fi off, headphones and speakers sometimes do not connect, or connect but play nothing. | Options > Connections > Wi-Fi: off while pairing or listening (helps with stutter, not always with connecting). | hw |
+| Store | Packages of a larger update sometimes fail to download or install and need another try (B35). | Open the Store again: it offers what is left. | hw |
+| Network | `nimblezero.local` did not answer from the owner's PC; not yet known whether the PC or the device is at fault (B34). | Use the address shown in Options > About. | hw |
+| Apps | M5Stack's list of 2026-12-08: 242 of 333 apps can be installed (`M5-APPS.md`); apps that need systemd, NetworkManager, a desktop (X11/Wayland/GPU) or Node.js cannot (B9). | | emu |
+| Apps | An app that opens an SDL window shows nothing (for example `tic80-c0`): SDL2 has no display driver here (B11). | | emu |
+| Apps | AdvanceWebUI downloads but does not start (B3). | | hw (rc7) |
+| Apps | asciicam: fixed in this version (B33), not yet confirmed on the device. | Install picamera2 from Store > Dependencies if the Store does not offer it. | emu |
+| Bluetooth | Headset microphones (hands-free mode) are not supported yet; Bluetooth audio is output only (SBC, SBC-XQ). | | by design |
+| Updates | v0.1.0 cannot update itself: one flash is needed to reach v0.2.0. Flashing erases the whole card. | Copy your files off the card first. | by design |
+| Install | No choice between a minimal and a recommended install at first start yet: the image is the base system, everything else comes from the Store. | | by design |
+
 ## v0.1.0: what does not work
 
 Evidence: **hw** = reported from a real device by the project owner (unit 1: Cardputer
@@ -30,7 +48,7 @@ defects found and fixed, and the risk lists written before each first boot.
 ## Hardware results so far
 
 All from **one unit** (CM0 Rev 1.0, 512 MB, full model with camera/IMU/IR), reported by the
-owner as boot logs (kept by the maintainer), photos of the diagnostic pages and written
+owner as boot logs (`docs/results/hw/`), photos of the diagnostic pages and written
 observations. Evidence tag **hw:unit1**. "Bound" means the driver attached; it is not
 "seen working".
 

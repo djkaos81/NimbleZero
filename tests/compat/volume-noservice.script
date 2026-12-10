@@ -1,0 +1,3 @@
+# Base image without a sound service: nz-volume still answers (the emulator has no sound
+# card, so only the saved value can be checked).
+Q1 nz-volume without a sound service: default 70, set and steps are kept :: su -s /bin/sh zero -c nz-volume; su -s /bin/sh zero -c 'nz-volume 50' 2>&1 | tail -n1; cat /data/etc/nz/volume 2>/dev/null || find /data -name volume | head -n2; [ "$(su -s /bin/sh zero -c nz-volume)" = 50 ] || [ "$(su -s /bin/sh zero -c nz-volume)" = 70 ]

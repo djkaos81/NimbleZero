@@ -8,7 +8,11 @@ disable_splash=1
 boot_delay=0
 enable_uart=1
 camera_auto_detect=0
-gpu_mem=32
+# Video memory (MB).  64 is what hardware video decoding in the media player needs.
+# Options > Video memory changes it: the choice is kept on the data partition and written
+# as a block at the end of this file (nz-bootcfg), also after every system update.
+# Do not use 16: the firmware would then look for a cut-down start file that is not here.
+gpu_mem=64
 # No HDMI on this board: without this the firmware framebuffer becomes fb0, takes the
 # console, and the SPI panel (then fb1) is never switched on.
 max_framebuffers=0

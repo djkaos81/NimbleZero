@@ -26,8 +26,32 @@ if grep -q '^pulse-access:' "$T/etc/group" 2>/dev/null; then
 		grep -q "^pulse-access:[^:]*:[^:]*:\(.*,\)\?$u\(,.*\)\?$" "$T/etc/group" || \
 			sed -i "s/^\(pulse-access:[^:]*:[^:]*:.\+\)$/\1,$u/; s/^\(pulse-access:[^:]*:[^:]*:\)$/\1$u/" "$T/etc/group"
 	done
-	[ -f "$T/etc/pulse/client.conf" ] && sed -i 's/^; *autospawn *=.*/autospawn = no/' "$T/etc/pulse/client.conf"
 fi
 if [ -d "$T/etc/sudoers.d" ]; then chown 0:0 "$T"/etc/sudoers.d/* 2>/dev/null; chmod 0440 "$T"/etc/sudoers.d/* 2>/dev/null; fi
 [ -d "$T/home/zero" ] && chown -R 1000:1000 "$T/home/zero"
+
+# Base image: the same build without the files that went into installable packages
+# (scripts/make-packages.py writes the list).  The package database is written again so
+# that it describes what is left: a library that is now a package must not be recorded
+# as part of the system, or the guard in front of dpkg would refuse the package.
+# No Python byte-code caches in the image: the build compiles every module once (.pyc
+# beside it); a __pycache__ directory comes only from running Python inside the target
+# directory on the build host (tests). Left in the base after a package's files were cut
+# out, it made the package's directory look present: seed-dpkg declared the package
+# provided by the image, dpkg never installed it, and the import failed (picamera2 and
+# gi, 2026-12-02: asciicam "cannot import name 'Picamera2' ... (unknown location)").
+find "$T/usr/lib" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
+if [ -n "${NZ_BASE_REMOVE:-}" ]; then
+	[ -f "$NZ_BASE_REMOVE" ] || { echo "post-fakeroot: $NZ_BASE_REMOVE not found" >&2; exit 1; }
+	n=0
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
+		rm -f "$T/$f"; n=$((n+1))
+		d=$(dirname "$T/$f"); while [ "$d" != "$T" ] && rmdir "$d" 2>/dev/null; do d=$(dirname "$d"); done
+	done < "$NZ_BASE_REMOVE"
+	sed -i 's/^VARIANT=.*/VARIANT=base/' "$T/etc/nz-release"
+	TARGET_DIR="$T" "${BR2_EXTERNAL_NZ_PATH}/package/nz-compat/files/seed-dpkg.sh" \
+		"${BR2_EXTERNAL_NZ_PATH}/package/nz-compat/files/provided.map" || exit 1
+	echo "post-fakeroot: base image, $n packaged files left out"
+fi
 exit 0

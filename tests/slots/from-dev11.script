@@ -1,0 +1,9 @@
+# A device on dev11 (whose updater knows nothing of video memory) takes the dev12 update
+# file.  Card: the dev11 image; drive: dev12's update.nzu.
+dev11 runs from slot A :: nz-sysupdate status | grep '^running=A' && grep -q 'g466a412' /etc/nz-release && ! command -v nz-bootcfg
+install the update :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && nz-sysupdate install /mnt/update.nzu
+@expect-slot 3
+@restart nz-sysupdate restart
+the new version runs from slot B, confirmed :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=B' && nz-sysupdate status | grep -q '^last=ok' && ! grep -q 'g466a412' /etc/nz-release
+video memory: 64 MB by default, in slot B's config.txt :: ( nz-admin status | grep '^video-memory=64$' && mkdir -p /tmp/s && mount -t vfat -o ro /dev/mmcblk0p3 /tmp/s && grep '^gpu_mem=' /tmp/s/config.txt | tail -n 1 | grep -x 'gpu_mem=64'; r=$?; umount /tmp/s; exit $r )
+the setting can be changed there :: ( nz-admin set video-memory 128 && mount -t vfat -o ro /dev/mmcblk0p3 /tmp/s && grep '^gpu_mem=' /tmp/s/config.txt | tail -n 1 | grep -x 'gpu_mem=128'; r=$?; umount /tmp/s; exit $r )

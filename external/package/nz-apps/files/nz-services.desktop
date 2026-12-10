@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Services
-Comment=SSH server, network time
+Comment=SSH, SFTP, network time (in Options now)
 Exec=nz-services
 Terminal=true
+NoDisplay=true

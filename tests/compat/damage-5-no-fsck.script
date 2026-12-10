@@ -1,0 +1,2 @@
+D1 without the check (nz-no-fsck): the damaged layer is detected and left out; the system starts as flashed :: cat /run/nz/packages-state; grep -c nz-packages /proc/mounts; pidof nz-launcher; ls /usr/bin | wc -l; [ "$(cat /run/nz/packages-state)" = damaged ] && [ "$(grep -c nz-packages /proc/mounts)" = 0 ] && pidof nz-launcher > /dev/null
+D2 nothing can be installed in that state, with a reason :: dpkg -r nz-snake 2>&1 | tail -n1; dpkg -r nz-snake 2>&1 | grep -q damaged

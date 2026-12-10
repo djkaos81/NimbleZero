@@ -1,0 +1,61 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# nz-bootcfg - settings of this device that the firmware reads from config.txt.
+#
+# config.txt belongs to a system slot and is replaced by every system update, so a
+# setting cannot live there.  It is kept on the data partition (/data/etc/nz, written by
+# nz-admin) and put into config.txt as one block at the end of the file; the firmware
+# takes the last value it reads.  So far there is one such setting: video memory.
+#
+#   nz-bootcfg write FILE    rewrite the block in FILE (a config.txt)        [nz-sysupdate]
+#   nz-bootcfg apply         the same for the config.txt of the running slot [nz-admin]
+#   nz-bootcfg default       the video memory (MB) config.txt has without the block
+#   nz-bootcfg active        the video memory (MB) this start runs with (from the memory
+#                            the firmware left to Linux); fails if that cannot be told
+N=/data/etc/nz
+B='# NimbleZero settings of this device (written by the system; change them in Options)'
+E='# NimbleZero settings end'
+die() { echo "nz-bootcfg: $*" >&2; exit 1; }
+block() {
+	v=$(cat $N/video-memory 2>/dev/null)
+	case "$v" in 32|64|128) ;; *) return 0 ;; esac
+	printf '%s\n[all]\ngpu_mem=%s\n%s\n' "$B" "$v" "$E"
+}
+write() {    # FILE
+	[ -f "$1" ] || die "no such file: $1"
+	t=/run/nz/bootcfg.$$; mkdir -p /run/nz
+	awk -v b="$B" -v e="$E" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$1" > $t || { rm -f $t; die "cannot read $1"; }
+	# no empty lines pile up at the end
+	while [ -s $t ] && [ -z "$(tail -n 1 $t)" ]; do sed -i '$d' $t; done
+	block >> $t
+	cmp -s $t "$1" && { rm -f $t; return 0; }
+	# same file, same directory entry: the firmware never sees a half-renamed config.txt
+	cat $t > "$1" && sync && cmp -s $t "$1"; rc=$?
+	rm -f $t
+	[ $rc = 0 ] || die "cannot write $1"
+}
+case "${1:-}" in
+write) write "$2" ;;
+apply)
+	[ "$(id -u)" = 0 ] || die "must run as root"
+	case "$(sed -n 's/.*root=\/dev\/mmcblk0p\([0-9]*\).*/\1/p' /proc/cmdline)" in
+	5) p=2 ;; 6) p=3 ;; *) die "this system was not started from a slot" ;; esac
+	m=/run/nz/slotcfg; mkdir -p $m
+	mount -t vfat -o rw,noatime /dev/mmcblk0p$p $m || die "cannot open the start files of the running slot"
+	( write $m/config.txt ); rc=$?
+	sync; umount $m || rc=1
+	exit $rc ;;
+default) sed -n 's/^gpu_mem=//p' /usr/share/nz/config-default.txt 2>/dev/null | tail -n 1 | grep . || echo 64 ;;
+active)
+	# The firmware writes the memory it leaves to Linux into the device tree; what is
+	# missing up to the next power of two is the video memory.
+	r=/proc/device-tree/memory@0/reg; [ -r $r ] || exit 1
+	cells() { od -A n -v -t u1 "$1" 2>/dev/null | tr -s ' \n' '\n' | grep . | awk '{ v = v * 256 + $1; if (NR % 4 == 0) { print v; v = 0 } }'; }
+	[ "$(cells /proc/device-tree/\#address-cells)" = 1 ] && [ "$(cells /proc/device-tree/\#size-cells)" = 1 ] || exit 1
+	arm=$(cells $r | awk 'NR % 2 == 0 { s += $1 } END { printf "%d", s / 1048576 }')
+	[ "${arm:-0}" -gt 0 ] || exit 1
+	t=64; while [ $t -lt "$arm" ]; do t=$((t * 2)); done
+	g=$((t - arm)); [ $g -gt 0 ] || exit 1
+	echo $g ;;
+*) die "write FILE | apply | default | active" ;;
+esac

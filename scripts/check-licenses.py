@@ -29,7 +29,7 @@ REVIEWED = {
     "brcmfmac_sdio-firmware-rpi": "Wi-Fi/Bluetooth firmware (LibreELEC/brcmfmac_sdio-firmware-rpi, taken from RPi-Distro/firmware-nonfree); Cypress/Broadcom binary redistribution licence, text saved by Buildroot (LICENSE)",
     "nz-wifi-nvram": "CYW43439 NVRAM text for the CM0 from RPi-Distro/firmware-nonfree; same Cypress binary redistribution terms as the firmware",
 }
-OWN = {"nz-apps", "nz-compat", "nz-diag", "nz-launcher"}
+OWN = {"nz-apps", "nz-compat", "nz-diag", "nz-launcher", "nz-pipewire-conf"}
 LOCAL_SOURCE = OWN | {"nz-drivers"}      # nz-drivers: source archive is saved by Buildroot
 
 man = os.path.join(L, "manifest.csv")
@@ -50,7 +50,10 @@ if tc:
     summ = open(os.path.join(d, "summary.csv")).read() if os.path.isfile(os.path.join(d, "summary.csv")) else ""
     ver = tc[0]["VERSION"]; src = tc[0].get("SOURCE ARCHIVE", "")
     readme = open(os.path.join(d, "README")).read() if os.path.isfile(os.path.join(d, "README")) else ""
-    ok = bool(summ) and ver in readme and '"glibc"' in summ and '"gcc-final"' in summ and "unknown" not in [x.split('","')[2].lower() for x in summ.splitlines() if x.count('","') > 2 and not x.startswith('"skeleton')] \
+    # the record must be for the toolchain actually used (stable and bleeding-edge share a
+    # version number; v0.2.0's first build carried the stable one's record): the archive name
+    tcname = re.sub(r"\.tar\.\w+$", "", src)
+    ok = bool(summ) and tcname in readme and ver in readme and '"glibc"' in summ and '"gcc-final"' in summ and "unknown" not in [x.split('","')[2].lower() for x in summ.splitlines() if x.count('","') > 2 and not x.startswith('"skeleton')] \
          and all(os.path.isfile(os.path.join(d, f)) for f in ("COPYING.LIB", "COPYING3", "COPYING.RUNTIME"))
     check(f"prebuilt toolchain {ver}: component manifest and runtime-library licence texts on record", ok, src)
     if ok: lic[tc[0]["PACKAGE"]] = "see docs/third-party/toolchain (glibc LGPL-2.1+, GCC runtime GPL-3.0-with-GCC-exception)"
@@ -89,6 +92,15 @@ cfg = open(os.path.join(O, ".config")).read() if os.path.isfile(os.path.join(O, 
 if "BR2_PACKAGE_FFMPEG=y" in cfg:
     ch = (glob.glob(os.path.join(O, "build", "ffmpeg-*", "config.h")) or [""])[0]
     c = open(ch).read() if ch else ""
+    if not c:
+        # Build directory pruned (scripts/prune-build.sh): libavutil keeps the configure line
+        # and the licence string (avutil_configuration(), avutil_license()).
+        for so in glob.glob(os.path.join(O, "target", "usr", "lib", "libavutil.so.*")):
+            if os.path.islink(so): continue
+            strs = re.findall(rb"[\x20-\x7e]{6,}", open(so, "rb").read())
+            lic_s = [x.decode().split("license: ", 1)[1] for x in strs if x.startswith(b"libavutil license: ")]
+            conf_s = [x.decode() for x in strs if x.startswith(b"--") and b"--prefix" in x]
+            if lic_s: c = '#define FFMPEG_LICENSE "%s"\n' % lic_s[0] + "\n".join(conf_s)
     m = re.search(r'#define FFMPEG_LICENSE "(.*?)"', c)
     nonfree = "BR2_PACKAGE_FFMPEG_NONFREE=y" in cfg or re.search(r"#define CONFIG_NONFREE 1", c) or "--enable-nonfree" in c
     check("ffmpeg: no nonfree parts; resulting licence is a GPL", bool(c) and not nonfree and bool(m) and "GPL" in m.group(1) and "nonfree" not in m.group(1).lower(), m.group(1) if m else "config.h not found")

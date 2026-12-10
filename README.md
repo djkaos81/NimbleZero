@@ -8,53 +8,56 @@ tearing.
 **Unofficial firmware. Not an M5Stack product, and not endorsed by M5Stack or Raspberry Pi
 Ltd.** Licence of the project's own code: GPL-2.0 (`COPYING`). No warranty.
 
-## Status: v0.1.0, first public release
+## Status: v0.2.0
 
-Tested by one person on two devices (a Cardputer Zero and a Cardputer Zero Lite), plus an
-emulator test suite. That is thin evidence for a public release; treat it as an early
-version.
+Tested by one person on real devices (a Cardputer Zero, and a Cardputer Zero Lite for
+v0.1.0), plus an emulator test suite. Treat it as an early version.
 
 - **Use a spare microSD card.** Keep the card your device came with untouched, so you can
   always go back to the stock firmware by swapping cards. NimbleZero never writes to
   anything but the card it runs from.
-- What was verified on hardware and what was not: `docs/RELEASE-NOTES.md`.
+- What is new, and what was verified on a device: `docs/RELEASE-NOTES.md`.
 - What does not work: `docs/KNOWN-ISSUES.md`.
 
 ## Install
 
-1. Download `nimblezero-v0.1.0.img.xz` from this repository's Releases page and
-   check it against the `.sha256` file.
+1. Download `nimblezero-v0.2.0.img.xz` from this repository's Releases page and check it
+   against the `.sha256` file.
 2. Write it to a spare microSD card (4 GB or larger) with Raspberry Pi Imager ("Use
-   custom"), balenaEtcher or `dd`.
+   custom"), balenaEtcher or `dd`. **Writing the image erases the whole card.**
 3. Optional: on the card's `NZBOOT` partition, rename `wifi.conf.example` to `wifi.conf`
    and put your network in it. You can also set up Wi-Fi later from the device.
 4. Put the card in the Cardputer Zero and switch it on.
 
 The first start prepares the card and asks on the LCD for a password for the user `zero`
-(typed twice, 6 characters or more). It is the password for SSH and `sudo`. Enter alone
-skips it; SSH then stays off until you set one under Options.
+(typed twice, 6 characters or more; it is the password for SSH and `sudo`) and for your
+time zone.
 
-The published image is the regular (`compat`) build: launcher, Store, M5Stack app
-packages, Python, ffmpeg, PulseAudio; about 240 MB installed. A `minimal` build (console,
-diagnostics, SSH and Wi-Fi only; about 46 MB) exists as a build option (see "Building")
-and is not published as an image for this release.
+The image is a small base system: launcher, Options, Wi-Fi, the Store and system tools.
+Everything else (apps, Python, ffmpeg, the sound service, Bluetooth, camera software,
+fonts) comes from the Store, which installs it with what it needs.
 
-Updating: write a newer image over the same card. Your password, Wi-Fi networks, settings
-and `/home/zero` are kept (they live in a separate data partition); apps installed from
-the Store are not. If you build your own images, use the same variant as before.
+**Updating:** Options > System update downloads a newer version and installs it next to
+the running one; if the new version does not start, the device goes back to the old one.
+Your settings, files and installed packages are kept. From v0.1.0 there is no update
+path: flash v0.2.0 (this erases the card).
 
 ## Using it
 
 - **Launcher keys:** F / X up and down, Z / C page up and down, Enter starts, O opens
   Options. The arrow keys with Fn work too. Ctrl+Alt+Backspace closes a hanging app.
-- **Options:** brightness, screen-off time, volume, Wi-Fi network and country, time zone,
-  which launcher starts (NimbleZero's or M5Stack's), password, services (SSH, network
-  time), erase all data.
-- **Store:** installs M5Stack's Cardputer Zero apps (from M5Stack's own package index and
-  GitHub releases) and the M5Stack launcher. Apps that need software this system lacks are
-  listed with what is missing.
-- **SSH:** `ssh zero@<address>` (the address is shown under Options > Services). `root`
-  cannot log in; use `sudo`.
+  Fn+J saves a screenshot in `~/Screenshots`.
+- **Options** (Tab changes the section): General (brightness, screen-off time, volume,
+  time zone, East Asian text, launcher, video memory, password, system update, about,
+  erase), Connections (Wi-Fi on/off and network, Wi-Fi country, Bluetooth and its devices,
+  sound output), Services (SSH, SFTP, network time).
+- **Store:** three sections, NimbleZero apps, M5Stack apps and Dependencies. It shows what
+  an app needs before installing, and offers updates of what is installed.
+- **Bluetooth:** keyboards, mice, game controllers, headphones and speakers; pair them in
+  Options > Connections > Bluetooth devices. Headphones take over the sound when they
+  connect. Bluetooth audio stutters while Wi-Fi is connected (`docs/KNOWN-ISSUES.md`).
+- **SSH and SFTP:** `ssh zero@<address>` (the address is shown under Options > About).
+  `root` cannot log in; use `sudo`.
 - **Power switch:** always safe. The system partition is read-only; your files are in
   `/home/zero`. To change a system file: `sudo nz-rw <command>`.
 - **Logs:** each start writes `nz-logs/boot-N.txt` to `NZBOOT`, readable on a PC. Attach
@@ -71,30 +74,34 @@ the Store are not. If you build your own images, use the same variant as before.
 
 ## What is in it
 
-- Raspberry Pi kernel 6.18 with M5Stack's board drivers; glibc; BusyBox init (no systemd).
-- NimbleZero launcher, Options, Store, terminal, diagnostics, written for the 320x170 LCD
-  and the built-in keyboard.
-- A runtime for M5Stack's `.deb` app packages: `dpkg`/`apt`, a small stand-in for the
-  systemd services those packages expect, D-Bus.
-- Python 3 with Pillow, NumPy and evdev; ffmpeg; PulseAudio; SDL2 (sound and input only);
-  PNG and JPEG libraries.
+- Raspberry Pi kernel 6.18 with M5Stack's board drivers; glibc 2.41; BusyBox init (no
+  systemd).
+- NimbleZero launcher, Options, Store, Wi-Fi setup, diagnostics, written for the 320x170
+  LCD and the built-in keyboard; one system font with Chinese, Japanese and Korean text.
+- `dpkg`, the package layer on the data partition, a runtime for M5Stack's `.deb` app
+  packages (a small stand-in for the systemd services they expect, D-Bus).
+- Two system slots for updates; OpenSSH client; SFTP server.
 - Display path: 100 MHz panel clock, synchronised to the panel, 61.8 frames per second
   (`docs/DISPLAY.md`).
+- From the Store: PipeWire (or PulseAudio), BlueZ and Bluetooth audio, Python 3.13 with
+  many modules, ffmpeg 7.1, libcamera and rpicam-apps, OpenCV, SDL2, mpv, GStreamer,
+  CJK fonts, and NimbleZero's own apps.
 
-Not in it yet: Bluetooth, a camera app, GPU acceleration, CJK fonts.
+Not in it yet: GPU acceleration (OpenGL ES), headset microphones over Bluetooth.
 
 ## The NimbleZero repositories
 
 | Repository | Content |
 |---|---|
 | **NimbleZero** (this one) | source of the system, documentation, and the released images with their source archives |
-| **NimbleZero-dependencies** | libraries and runtimes that apps need and the base image does not carry (planned; empty at v0.1.0) |
-| **NimbleZero-apps** | apps written for NimbleZero (planned; empty at v0.1.0) |
+| **NimbleZero-dependencies** | libraries and runtimes that apps need and the base image does not carry; branch `packages`, set `0.2/` |
+| **NimbleZero-apps** | apps written for NimbleZero (sources on `main`, packages on branch `packages`) |
+| **NimbleZero-SDK** | the UI kit and style guide for native apps (MIT) |
 
 ## Build it yourself
 
 ```sh
-./build.sh compat      # or: minimal
+./build.sh             # the released image (variant full); or: minimal
 ```
 
 Buildroot 2026.02.3, Bootlin toolchain, all versions pinned; builds work offline once the

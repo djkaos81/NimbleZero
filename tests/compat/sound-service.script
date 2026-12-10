@@ -1,0 +1,41 @@
+# The sound client library brings a sound service (PipeWire unless PulseAudio is there).
+# Image: dev15 (Store 0.2.0).  Fixture: make-fixtures3.sh with the new package set
+# (nz-libpulse 0.2.2, NZ-Wants) and make-fixtures-store.sh ... real (Store 0.2.1).
+# /old: the packages as published before, among them nz-libpulse 0.2.1.
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh
+P1 the state of the owner's device: the client library of the earlier set, no sound service :: for p in nz-lib-expat nz-lib-dbus nz-lib-libffi nz-lib-libglib2 nz-lib-libsndfile nz-libpulse; do dpkg -i /mnt/old/${p}_0.2.*_arm64.deb >/dev/null 2>&1 || echo "FAILED $p"; done; dpkg --audit; dpkg-query -W nz-libpulse | grep 0.2.1 && ! pactl info >/dev/null 2>&1 && ! dpkg-query -W nz-pipewire 2>/dev/null
+P2 the Store of dev15 (0.2.0) is running; it does not know "wants" :: su -s /bin/sh zero -c 'nz-store --version' | grep '^0.2.0 /usr/lib/nz' && su -s /bin/sh zero -c 'nz-store --store-update' | grep -x 0.2.1
+# the launcher sorts by name; the Store is the 7th entry of the base image
+@key shift shift
+@key z z z r
+@key x x x x x x
+@sleep 1
+@key ret
+@sleep 40
+@shot snd-1-store-update
+P3 on starting, the Store offers its own update first :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep 'Esc:later'
+@key shift
+@key ret
+P4 the Store updates itself :: i=0; while [ $i -lt 60 ] && ! pgrep -f 'nz-pick --message Store The Store is updated' >/dev/null; do sleep 2; i=$((i+1)); done; pgrep -f 'nz-pick --message Store The Store is updated'
+@key shift
+@key ret
+@sleep 40
+@shot snd-2-updates
+P5 the new Store (0.2.1) offers the package update :: pgrep -f '/opt/nz-store/nz-store' >/dev/null && tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep 'Esc:later' && su -s /bin/sh zero -c 'nz-store --version' | grep '^0.2.1 /opt/nz-store'
+@key shift
+@key ret
+P6 the update finishes :: i=0; while [ $i -lt 90 ] && ! pgrep -f 'nz-pick --message Store' >/dev/null; do sleep 2; i=$((i+1)); done; tr '\0' '|' < /proc/$(pgrep -f 'nz-pick --message Store')/cmdline | grep 'The packages are up to date'
+@shot snd-3-updated
+P7 the client library is the new one, PipeWire came with it and runs, every package is fully installed :: dpkg-query -W nz-libpulse nz-pipewire && dpkg-query -W nz-libpulse | grep -q 0.2.2 && pactl info | grep -i 'server name' && dpkg --audit && [ -z "$(dpkg --audit)" ]
+@key shift
+@key ret
+@sleep 15
+@key shift
+@key esc
+@sleep 3
+P8 nothing is wanted any more :: [ -z "$(su -s /bin/sh zero -c 'nz-store --wanted')" ] && nz-store-backend upgrade | grep 'Everything is up to date'
+P9 PipeWire removed by hand: the Store sees what is missing and puts it back with "update" :: nz-admin store remove nz-pipewire | tail -n 1; su -s /bin/sh zero -c 'nz-store --wanted' | grep -x nz-pipewire && nz-admin store upgrade | tail -n 1 && pactl info | grep -qi 'server name' && [ -z "$(su -s /bin/sh zero -c 'nz-store --wanted')" ]
+P10 with PulseAudio instead, nothing is wanted and PipeWire stays away :: nz-admin store remove nz-pipewire >/dev/null && nz-admin store install nz-pulseaudio | tail -n 1 && [ -z "$(su -s /bin/sh zero -c 'nz-store --wanted')" ] && nz-admin store install mimo-talk | tail -n 1 && dpkg-query -W mimo-talk nz-alsa-plugins && ! dpkg-query -W nz-pipewire 2>/dev/null | grep -q '0\.'
+P11 a fresh device: the page of an app that plays through ALSA plugins lists PipeWire :: nz-admin store remove mimo-talk >/dev/null; nz-admin store remove nz-alsa-plugins >/dev/null; nz-admin store remove nz-pulseaudio >/dev/null; nz-admin store remove nz-libpulse | tail -n 1; ! dpkg-query -W nz-libpulse 2>/dev/null | grep -q '0\.' && su -s /bin/sh zero -c 'nz-store --details 2 index mimo-talk' | grep -i 'pipewire'
+P12 installing it brings the client library first, then PipeWire; sound service up :: nz-admin store install mimo-talk | grep -E '^Installing nz-(libpulse|pipewire)|installed' | tr '\n' ' '; dpkg-query -W mimo-talk nz-libpulse nz-pipewire >/dev/null && pactl info | grep -qi 'server name' && [ -z "$(dpkg --audit)" ]
+P13 from the Dependencies tab: the client library alone also brings PipeWire (after itself) :: nz-admin store remove mimo-talk >/dev/null; nz-admin store remove nz-alsa-plugins >/dev/null; nz-admin store remove nz-pipewire >/dev/null; nz-admin store remove nz-libpulse >/dev/null; nz-admin store install nz-libpulse | grep -E '^Installing nz-(libpulse|pipewire)' | tr '\n' ' '; dpkg-query -W nz-libpulse nz-pipewire >/dev/null && [ -z "$(dpkg --audit)" ]

@@ -1,0 +1,60 @@
+#!/bin/sh
+# A stand-in for bluetoothctl (bt-devices.script): devices and their state in /tmp/fbt.
+# Scanning finds keyboards and headphones; pairing behaves like bluetoothctl 5.79's agent
+# (colour codes, prompts without a newline):
+#   :01 keyboard, SSP: shows "Passkey: N"
+#   :02 headphones: asks "Accept pairing (yes/no):" then "Authorize service ... (yes/no):"
+#   :03 legacy keyboard, bluetoothd's autopair chose a PIN: shows "PIN code: N"
+#   :04 legacy keyboard, no PIN chosen: "Enter PIN code:"; pairs if a 6-digit PIN came back
+#   :05 keyboard that cancels when no answer comes (AuthenticationCanceled after 3 s)
+#   :06 watch: "Confirm passkey N (yes/no)", then cancels (nobody accepted on the watch)
+# Like bluetoothctl, it registers its agent by itself a moment after it starts.
+D=/tmp/fbt; mkdir -p $D; touch $D/devices
+dev() { grep -q "^$1 " $D/devices || echo "$1 $2" >> $D/devices; }
+st() { [ -e "$D/$2.$1" ] && echo yes || echo no; }
+case "$1" in
+--timeout) sleep 2; dev 11:22:33:44:55:01 "BT Keyboard"; dev 11:22:33:44:55:02 "Headphones"
+	[ -e $D/more ] && { dev 11:22:33:44:55:03 "Old Keyboard"; dev 11:22:33:44:55:04 "Older Keyboard"; dev 11:22:33:44:55:05 "Stubborn Keyboard"; dev 11:22:33:44:55:06 "Watch"; }
+	echo "Discovery started"; exit 0 ;;
+devices) sed 's/^/Device /' $D/devices; exit 0 ;;
+info) grep -q "^$2 " $D/devices || { echo "Device $2 not available"; exit 1; }
+	echo "Device $2 (public)"; echo "	Paired: $(st paired "$2")"; echo "	Connected: $(st connected "$2")"
+	case "$2" in *:02) echo "	Icon: audio-headphones"; echo "	UUID: Audio Sink                (0000110b-0000-1000-8000-00805f9b34fb)" ;;
+	*:01|*:03|*:04|*:05) echo "	Icon: input-keyboard"; echo "	UUID: Human Interface Device... (00001812-0000-1000-8000-00805f9b34fb)" ;; esac
+	exit 0 ;;
+trust) echo "Changing $2 trust succeeded"; exit 0 ;;
+connect) [ -e $D/$2.paired ] && [ ! -e $D/$2.offline ] && { touch $D/$2.connected; echo "Connection successful"; exit 0; }
+	echo "Failed to connect: org.bluez.Error.Failed"; exit 1 ;;
+disconnect) rm -f $D/$2.connected; echo "Successful disconnected"; exit 0 ;;
+remove) rm -f $D/$2.*; grep -v "^$2 " $D/devices > $D/d; mv $D/d $D/devices; echo "Device has been removed"; exit 0 ;;
+esac
+# interactive, as bt_pair drives it
+E=$(printf '\033'); H="$E[1;39m"; O="$E[0m"
+ask() { printf '%s[agent] %s %s' "$H" "$1" "$O"; read -r ans; echo "[answer] $ans" >> $D/log; }
+ok() { touch $D/$1.paired; printf '%s[CHG]%s Device %s Paired: yes\n' "$E[0;93m" "$O" "$1"; echo "Pairing successful"; }
+echo "Waiting to connect to bluetoothd..."; sleep 1; echo "Agent registered"
+while read -r c a; do
+	echo "[bluetooth]# $c $a" >> $D/log
+	case "$c" in
+	agent) echo "Agent is already registered" ;;
+	default-agent) echo "Default agent request successful" ;;
+	pair) echo "Attempting to pair with $a"
+		case "$a" in
+		*:01) printf '[agent] Passkey: %s482913\n%s' "$E[1;30m$E[1;37m" "$O"; sleep 6; ok "$a" ;;
+		*:02) echo "Request authorization"; ask "Accept pairing (yes/no):"
+			[ "$ans" = yes ] || { echo "Failed to pair: org.bluez.Error.AuthenticationRejected"; continue; }
+			ask "Authorize service 0000110d-0000-1000-8000-00805f9b34fb (yes/no):"
+			[ "$ans" = yes ] && ok "$a" || echo "Failed to pair: org.bluez.Error.AuthenticationRejected" ;;
+		*:03) echo "[agent] PIN code: 093317"; sleep 4; ok "$a" ;;
+		*:04) echo "Request PIN code"; ask "Enter PIN code:"
+			case "$ans" in [1-9][0-9][0-9][0-9][0-9][0-9]) sleep 3; ok "$a" ;;
+			*) echo "Failed to pair: org.bluez.Error.AuthenticationFailed" ;; esac ;;
+		*:05) printf '[agent] Passkey: %s\n' 771205; sleep 3; echo "Request canceled"
+			echo "Failed to pair: org.bluez.Error.AuthenticationCanceled" ;;
+		*:06) echo "Request confirmation"; ask "Confirm passkey 453374 (yes/no):"; sleep 3
+			echo "Failed to pair: org.bluez.Error.AuthenticationCanceled" ;;
+		*) sleep 1; ok "$a" ;;
+		esac ;;
+	quit) exit 0 ;;
+	esac
+done

@@ -1,0 +1,5 @@
+# Third start: the saved image id differs, so the start-up check ran.
+S1 the check ran; the system's files win; ours was kept aside :: ls /run/nz/packages-rebased; cat /etc/hostname; ls /etc/issue; find /data/packages -path '*replaced-*' -type f; [ -e /run/nz/packages-rebased ] && [ "$(cat /etc/hostname)" != shadow ] && [ -e /etc/issue ] && [ -n "$(find /data/packages -path '*replaced-*/etc/hostname')" ]
+S2 installed packages are still installed and usable; the system's entries are present once :: dpkg-query -W -f='${Package} ${db:Status-Status}\n' kanstl nz-pulseaudio libc6 nz-firmware; grep -c '^Package: libc6$' /var/dpkg-db/status; ! grep -qx /etc/hostname /var/dpkg-db/info/kanstl.list && [ "$(dpkg-query -W -f='${db:Status-Status}' kanstl)" = installed ] && [ "$(grep -c '^Package: libc6$' /var/dpkg-db/status)" = 1 ] && su -s /bin/sh zero -c 'pactl info' | grep -q 'Server Name'
+S3 dpkg sees a consistent database :: dpkg --audit; dpkg -l | grep -c '^ii'; [ -z "$(dpkg --audit 2>&1)" ]
+S4 prepare the safe start :: mount -o remount,rw /boot && : > /boot/nz-no-packages && sync && mount -o remount,ro /boot; ls /boot/nz-no-packages

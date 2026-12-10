@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Font test
+Comment=Compare candidate fonts on this screen (development tool)
+NoDisplay=true
+Exec=nz-fonttest
+Terminal=false

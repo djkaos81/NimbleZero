@@ -2,7 +2,7 @@
 #   make sim     desktop simulator (needs libsdl2-dev)        -> ./hello-sim
 #   make         cross-compile for the device (SDK in PATH)   -> ./hello
 #   make deb     package as hello_1.0_arm64.deb
-# Cross compiler: put the SDK's bin/ directory in PATH (see docs/APP-DEVELOPMENT.md)
+# Cross compiler: put the toolchain's bin/ directory in PATH (see README.md)
 # or pass CROSS_COMPILE=/path/to/sdk/bin/aarch64-linux-
 NAME    = hello
 VERSION = 1.0

@@ -100,6 +100,11 @@ marked *default*, which are choices made to fill a gap and can be changed.
   every Compute Module 0 radio variant, Bosch IMU data); terms reviewed, texts shipped.
   Only the 43455/43456 Wi-Fi families, which no Compute Module 0 carries, are removed.
 - Doom is not in the image.
+- Public history: one fresh commit without test logs; author djkaos81; the Claude
+  co-author line is kept ("We're open about the use of ai in these projects").
+- Only the regular image is published for v0.1.0, as `nimblezero-v0.1.0.img.xz` (no
+  `-compat` in the file name); the minimal image is not published.
+- **Done 2026-11-20**: see "Published" in `RELEASE-NOTES.md`.
 
 ## Direction for the minimal image (owner decision of 2026-11-20; not built yet)
 

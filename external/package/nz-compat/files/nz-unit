@@ -42,6 +42,17 @@ supervise() {
 	done
 	rm -f "$RUN/$UNIT.sup"
 }
+# The M5Stack launcher takes the whole screen.  It runs only where nz-console leaves the
+# screen to it (the same test as there), never beside NimbleZero's launcher.  M5Stack's
+# app packages end their installation with "systemctl --user restart APPLaunch.service",
+# which on their system makes the running launcher read its list again; here, with
+# NimbleZero's launcher on the screen, there is nothing to do.
+if [ "$UNIT" = APPLaunch.service ] && { [ "$VERB" = start ] || [ "$VERB" = restart ]; }; then
+	if [ "$(cat /data/etc/nz/launcher 2>/dev/null)" = native ] || [ ! -x /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch ] ||
+	   ! ls /home/*/.config/systemd/user/default.target.wants/APPLaunch.service >/dev/null 2>&1; then
+		exit 0
+	fi
+fi
 FILE=$(find_unit) || { [ "$VERB" = is-active ] && exit 3; echo "nz-unit: unit $UNIT not found" >&2; exit 5; }
 WD=$(key WorkingDirectory | tail -n1)
 ENVS=$(key Environment | sed 's/^"\(.*\)"$/\1/' | tr '\n' ' ')

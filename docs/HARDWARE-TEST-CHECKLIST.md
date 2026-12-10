@@ -13,7 +13,7 @@ Everything below is the rc11 checklist with the results reported so far.
 **New in rc11 - do these first (blocks G and H at the end of this file), then C-F.**
 Flash `nimblezero-compat-rc11.img.xz` over the rc10 card; your data partition is kept.
 If the screen stays dark or garbled: put the card in the PC and create an empty file
-`nz-display-original` on `NZBOOT` (vendor display behaviour), and report it.
+`nz-display-original` on `NZBOOT` (vendor display behaviour), then tell me.
 
 On hardware so far (hw:unit1): with rc10, A pass, B pass except B5 (clock in UTC, no zone
 chosen); display measurements with rc10 + test kit: `DISPLAY.md`.
@@ -53,7 +53,7 @@ After each numbered block, the newest `nz-logs/boot-N.txt` from the boot partiti
       "First start: preparing storage...".
 - [ ] A2 "Welcome to NimbleZero" asks for a password for user `zero`. Type one (6+
       characters) twice. Does it say "Password set" and "SSH is on"? If the two entries
-      "differ" although you typed the same, note which keys you used.
+      "differ" although you typed the same, tell me which keys you used.
 - [ ] A3 The launcher appears, titled "NimbleZero". **If the screen stays dark or shows a
       login prompt instead, stop here and send the boot log**: the launcher now runs as a
       normal user and that has never been tried on the real display.
@@ -66,13 +66,13 @@ After each numbered block, the newest `nz-logs/boot-N.txt` from the boot partiti
       still work.
 - [ ] B2 Press O: Options opens. Change Brightness (does the screen change at once?),
       Screen off after, Time zone. Esc goes back.
-- [ ] B3 Options > Volume: does the speaker volume change (play something, or note
+- [ ] B3 Options > Volume: does the speaker volume change (play something, or tell me
       "No volume control was found")?
 - [ ] B4 Options > Wi-Fi network: join your network as before. Options > Wi-Fi country:
       set yours.
 - [ ] B5 After Wi-Fi is up: does the clock in the top bar become correct within a minute?
-      (Services > "Set the clock now" forces it and prints the result.)
-- [ ] B6 Services > SSH server: note the address shown. From the PC: `ssh zero@<address>`
+      (Options > Services > "Set the clock now" forces it and prints the result.)
+- [ ] B6 Options > Services > SSH server: note the address shown. From the PC: `ssh zero@<address>`
       with your password works; `ssh root@<address>` is refused. Switch SSH off in the menu:
       the PC can no longer connect. Switch it on again.
 - [ ] B7 In the SSH session: `sudo id` asks for your password and prints `uid=0`.

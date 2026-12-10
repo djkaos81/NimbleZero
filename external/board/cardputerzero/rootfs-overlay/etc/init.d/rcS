@@ -1,16 +1,29 @@
 #!/bin/sh
 # Start all init scripts in /etc/init.d in order (Buildroot's rcS), additionally
 # recording how long each one took in /run/nz/rcS-times ("<seconds> <script>").
+# S12nz-data lays installed packages over /etc; the list is therefore read a second time
+# after it, and everything that sorts after it is started from the new list.
 mkdir -p /run/nz
-for i in /etc/init.d/S??* ;do
-	[ ! -f "$i" ] && continue
+PIVOT=S12nz-data
+run() {
 	read -r t0 _ < /proc/uptime
-	case "$i" in
+	case "$1" in
 	*.sh)
-		( trap - INT QUIT TSTP; set start; . $i ) ;;
+		( trap - INT QUIT TSTP; set start; . $1 ) ;;
 	*)
-		$i start ;;
+		$1 start ;;
 	esac
 	read -r t1 _ < /proc/uptime
-	echo "$t0 $t1 ${i##*/}" >> /run/nz/rcS-times
+	echo "$t0 $t1 ${1##*/}" >> /run/nz/rcS-times
+}
+for i in /etc/init.d/S??*; do
+	[ -f "$i" ] || continue
+	run "$i"
+	[ "${i##*/}" = $PIVOT ] && break
+done
+past=0
+for i in /etc/init.d/S??*; do
+	[ -f "$i" ] || continue
+	if [ $past = 0 ]; then [ "${i##*/}" = $PIVOT ] && past=1; continue; fi
+	run "$i"
 done

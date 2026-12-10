@@ -14,10 +14,13 @@ TRY=$RUN/wifi-try.conf; SCAN=$RUN/wifi-scan.conf; LIST=$RUN/wifi.list
 WPID=/run/wpa_supplicant.pid; DPID=/run/udhcpc.$IF.pid
 TAB=$(printf '\t')
 mkdir -p "$RUN" "$(dirname "$CONF")"
+umask 077   # the files written here hold passphrases
 
 w() { wpa_cli -i "$IF" "$@" 2>/dev/null; }
-ask() { printf '%s' "$1"; IFS= read -r REPLY || REPLY=; }
-pause() { ask "Press Enter "; }
+T="Wi-Fi setup"
+# the kit's screens (nz-pick), no text console
+msg() { nz-pick --message "$T" "$@"; }
+busy() { nz-pick --progress "$T" "$1"; }          # shows each line it reads under $1
 state() { w status | sed -n 's/^wpa_state=//p'; }
 cur_ssid() { w status | sed -n 's/^ssid=//p'; }
 cur_ip() { ip -4 addr show "$IF" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n1; }
@@ -43,110 +46,101 @@ restore_saved() {  # go back to the saved network, or to no connection at all
 	if [ -n "$(saved_ssid)" ]; then start_wpa "$CONF" && start_dhcp; else stop_wpa; fi
 }
 
-header() {
-	clear 2>/dev/null
-	echo "Wi-Fi setup"
-	echo "-----------"
-	s=$(saved_ssid); c=$(cur_ssid); a=$(cur_ip)
-	echo "Saved network : ${s:-(none)}"
-	if [ "$(state)" = COMPLETED ] && [ -n "$c" ]; then echo "Status        : connected to $c${a:+, $a}"
-	else echo "Status        : not connected"; fi
-	echo
+bars() {   # signal (dBm) as a word the list can show at the right
+	if [ "$1" -ge -55 ]; then echo strong; elif [ "$1" -ge -67 ]; then echo good; elif [ "$1" -ge -78 ]; then echo fair; else echo weak; fi
 }
 
 choose() {
 	# a supplicant must be running to scan; if none is, start one that knows no network
 	if ! w status >/dev/null; then
 		printf 'ctrl_interface=/var/run/wpa_supplicant\n' > "$SCAN"
-		start_wpa "$SCAN" || { echo "Could not start wpa_supplicant."; pause; return; }
+		start_wpa "$SCAN" || { msg "Wi-Fi could not be started." "(the driver did not answer)"; return; }
 	fi
-	echo "Scanning..."
-	w scan >/dev/null; sleep 4
-	w scan_results | awk -F'\t' 'NR>1 && $5!="" {print $3 "\t" $5}' | sort -rn | awk -F'\t' '!s[$2]++' | head -n 9 > "$LIST"
-	n=0
-	while IFS="$TAB" read -r sig ssid; do n=$((n+1)); printf ' %d) %-30s %s dBm\n' $n "$ssid" "$sig"; done < "$LIST"
-	[ $n -gt 0 ] || echo " (no networks found)"
-	echo
-	ask "Number, or type a network name (Enter = back): "
-	[ -n "$REPLY" ] || return
-	case "$REPLY" in
-	*[!0-9]*) ssid=$REPLY ;;
-	*) ssid=$(sed -n "${REPLY}p" "$LIST" | cut -f2-); [ -n "$ssid" ] || { echo "No entry $REPLY."; pause; return; } ;;
-	esac
+	{ w scan >/dev/null; sleep 4; } | busy "Looking for networks..."
+	w scan_results | awk -F'\t' 'NR>1 && $5!="" {print $3 "\t" $5}' | sort -rn | awk -F'\t' '!s[$2]++' | head -n 40 > "$LIST"
+	n=$( { while IFS="$TAB" read -r sig ssid; do printf '%s\t%s\n' "$ssid" "$(bars "$sig")"; done < "$LIST"
+	       echo "Other network...${TAB}${TAB}type the name of a hidden network"; } | nz-pick "Choose a network") || return
+	hidden=0
+	if [ "$n" -gt "$(wc -l < "$LIST")" ]; then
+		ssid=$(nz-pick --input "$T" "Name of the network") || return
+		[ -n "$ssid" ] || return; hidden=1
+	else
+		ssid=$(sed -n "${n}p" "$LIST" | cut -f2-)
+	fi
 	while :; do
-		echo "Network: $ssid"
-		ask "Passphrase (Enter = open network): "; psk=$REPLY
+		psk=$(nz-pick --secret "$T" "Passphrase (empty: open network)") || return
 		[ -z "$psk" ] && break
 		[ ${#psk} -ge 8 ] && [ ${#psk} -le 63 ] && break
-		echo "A WPA passphrase has 8 to 63 characters (this one has ${#psk})."
+		msg "A passphrase has 8 to 63 characters." "This one has ${#psk}."
 	done
+	# the country chosen in Options stays in the file (channels and power for that country);
+	# a name typed by hand may be a hidden network, which is only found by asking for it
+	cc=$(cat /data/etc/nz/wifi-country 2>/dev/null)
 	{
 		echo "ctrl_interface=/var/run/wpa_supplicant"
+		case "$cc" in [A-Z][A-Z]) echo "country=$cc" ;; esac
 		if [ -n "$psk" ]; then wpa_passphrase "$ssid" "$psk" | grep -v '#psk'
 		else printf 'network={\n\tssid="%s"\n\tkey_mgmt=NONE\n}\n' "$ssid"; fi
-	} > "$TRY"; chmod 600 "$TRY"
-	grep -q 'ssid=' "$TRY" || { echo "Could not build a configuration for that name."; rm -f "$TRY"; pause; return; }
+	} | if [ "$hidden" = 1 ]; then sed 's/^network={$/network={\n\tscan_ssid=1/'; else cat; fi > "$TRY"; chmod 600 "$TRY"
+	grep -q 'ssid=' "$TRY" || { msg "Could not build a configuration" "for that name."; rm -f "$TRY"; return; }
 
-	echo; printf 'Connecting to %s ' "$ssid"
-	start_wpa "$TRY"
-	i=0; seen_auth=0; ok=0
-	while [ $i -lt 30 ]; do
-		st=$(state)
-		case "$st" in
-		COMPLETED) ok=1; break ;;
-		ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) seen_auth=1 ;;
-		esac
-		# wpa_supplicant marks the network TEMP-DISABLED after a rejected key
-		w list_networks | grep -q 'TEMP-DISABLED' && { seen_auth=2; break; }
-		printf '.'; sleep 1; i=$((i+1))
-	done
-	echo
-	if [ $ok = 1 ]; then
-		# accepted by the access point: only now does it become the saved network
-		cp "$TRY" "$CONF.new" && chmod 600 "$CONF.new" && mv "$CONF.new" "$CONF" && sync
-		rm -f "$TRY"
-		echo "Connected. Network saved."
-		start_dhcp
-		i=0; while [ -z "$(cur_ip)" ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done
-		a=$(cur_ip)
-		if [ -n "$a" ]; then echo "Address: $a"; else echo "No address from the network yet (DHCP still trying)."; fi
-	else
-		case $seen_auth in
-		2) echo "The network rejected the passphrase." ;;
-		1) echo "Found the network but could not finish connecting"; echo "(wrong passphrase, or the signal is too weak)." ;;
-		*) echo "Network '$ssid' was not found." ;;
-		esac
-		echo "Nothing was saved."
-		rm -f "$TRY"
-		s=$(saved_ssid); [ -n "$s" ] && echo "Going back to the saved network '$s'."
-		restore_saved
-	fi
-	pause
+	R=$RUN/wifi-result; : > "$R"
+	{
+		start_wpa "$TRY"
+		i=0; seen_auth=0; ok=0
+		while [ $i -lt 30 ]; do
+			st=$(state)
+			case "$st" in
+			COMPLETED) ok=1; break ;;
+			ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE) seen_auth=1 ;;
+			esac
+			# wpa_supplicant marks the network TEMP-DISABLED after a rejected key
+			w list_networks | grep -q 'TEMP-DISABLED' && { seen_auth=2; break; }
+			echo "$(( 30 - i )) s ${st:-starting}"; sleep 1; i=$((i+1))
+		done
+		if [ $ok = 1 ]; then
+			# accepted by the access point: only now does it become the saved network
+			cp "$TRY" "$CONF.new" && chmod 600 "$CONF.new" && mv "$CONF.new" "$CONF" && sync
+			rm -f "$TRY"
+			echo "Connected. Getting an address..."
+			start_dhcp
+			i=0; while [ -z "$(cur_ip)" ] && [ $i -lt 15 ]; do sleep 1; i=$((i+1)); done
+			echo "ok" > "$R"
+		else
+			echo "fail $seen_auth" > "$R"; rm -f "$TRY"
+			echo "Going back..."; restore_saved
+		fi
+	} | busy "Connecting to $ssid"
+	case "$(cat "$R")" in
+	ok) a=$(cur_ip); msg "Connected; the network is saved." "${a:+Address: $a}${a:-No address yet (still asking).}" ;;
+	"fail 2") msg "The network rejected the passphrase." "Nothing was saved." ;;
+	"fail 1") msg "Could not connect. Nothing was saved." "Passphrase wrong, or the signal weak." ;;
+	*) msg "Network '$ssid' was not found." "Nothing was saved." ;;
+	esac
+	rm -f "$R"
 }
 
 forget() {
 	s=$(saved_ssid)
-	ask "Forget '$s'? (y/N): "
-	case "$REPLY" in y|Y|yes) ;; *) return ;; esac
+	nz-pick --confirm "$T" "Forget '$s'?" "The device stops connecting to it." "forget" || return
 	stop_wpa; rm -f "$CONF"; sync
 	ip addr flush dev "$IF" 2>/dev/null
-	echo "Forgotten."
-	[ -f /boot/wifi.conf ] && echo "Note: wifi.conf on the boot partition will be" && echo "applied again at the next start."
-	pause
+	if [ -f /boot/wifi.conf ]; then msg "Forgotten. wifi.conf on the boot" "partition applies again at a start."
+	else msg "Forgotten."; fi
 }
 
-[ -e "/sys/class/net/$IF" ] || [ -n "$NZ_WIFI_TEST" ] || { echo "No $IF interface (driver or firmware not loaded)."; pause; exit 1; }
+[ -e "/sys/class/net/$IF" ] || [ -n "$NZ_WIFI_TEST" ] || { msg "No Wi-Fi interface ($IF)." "Driver or firmware not loaded."; exit 1; }
+pos=1
 while :; do
-	header
-	s=$(saved_ssid)
-	echo " 1) Choose a network"
-	[ -n "$s" ] && echo " 2) Forget '$s'" && echo " 3) Reconnect to '$s'"
-	echo
-	ask "Choice (Enter = exit): "
-	case "$REPLY" in
+	s=$(saved_ssid); c=$(cur_ssid); a=$(cur_ip)
+	if [ "$(state)" = COMPLETED ] && [ -n "$c" ]; then st="connected${a:+, $a}"; else st="not connected"; fi
+	n=$( { echo "Choose a network${TAB}${TAB}look for networks and join one"
+	       [ -n "$s" ] && echo "Reconnect${TAB}$s${TAB}$st" && echo "Forget${TAB}$s${TAB}stop using this network"
+	     } | nz-pick -o -s $pos "$T") || exit 0
+	pos=$n
+	case $n in
 	1) choose ;;
-	2) [ -n "$s" ] && forget ;;
-	3) [ -n "$s" ] && { echo "Reconnecting..."; restore_saved; sleep 5; } ;;
-	"") exit 0 ;;
+	2) restore_saved 2>&1 | busy "Reconnecting to $s"; sleep 3 ;;
+	3) forget; pos=1 ;;
 	esac
 done

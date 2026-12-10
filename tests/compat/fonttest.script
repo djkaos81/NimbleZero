@@ -1,0 +1,102 @@
+# The font test (nz-fonttest) on the emulated screen: it starts from the launcher, Tab
+# changes the font, Z/C the page, V the form of the CJK characters, Esc leaves.
+# The launcher sorts by name; Font test is the 3rd entry of the base image.
+the font test is shown in the launcher for this test (hidden since dev24) :: mkdir -p /home/zero/.local/share/applications && sed '/^NoDisplay/d' /usr/share/applications/nz-fonttest.desktop > /home/zero/.local/share/applications/nz-fonttest-shown.desktop && chown -R zero /home/zero/.local && killall nz-launcher; sleep 2; pkill -f 'getty -L tty1'; sleep 6; pidof nz-launcher
+@key shift shift
+@key z z z r
+@key x x
+@sleep 1
+@key ret
+@sleep 4
+T1 Font test runs :: pgrep -x nz-fonttest
+@shot ft-0-0
+@key shift
+@key c
+@sleep 1
+@shot ft-0-1
+@key shift
+@key c
+@sleep 1
+@shot ft-0-2
+@key shift
+@key c
+@sleep 1
+@shot ft-0-3
+@key shift
+@key z z z
+@sleep 1
+@key shift
+@key tab
+@sleep 1
+@shot ft-1-0
+@key shift
+@key c
+@sleep 1
+@shot ft-1-1
+@key shift
+@key c
+@sleep 1
+@shot ft-1-2
+@key shift
+@key c
+@sleep 1
+@shot ft-1-3
+@key shift
+@key z z z
+@sleep 1
+@key shift
+@key tab
+@sleep 1
+@shot ft-2-0
+@key shift
+@key c
+@sleep 1
+@shot ft-2-1
+@key shift
+@key c
+@sleep 1
+@shot ft-2-2
+@key shift
+@key c
+@sleep 1
+@shot ft-2-3
+@key shift
+@key z z z
+@sleep 1
+@key shift
+@key tab
+@sleep 1
+@shot ft-3-0
+@key shift
+@key c
+@sleep 1
+@shot ft-3-1
+@key shift
+@key c
+@sleep 1
+@shot ft-3-2
+@key shift
+@key c
+@sleep 1
+@shot ft-3-3
+@key shift
+@key z z z
+@sleep 1
+@key shift
+@key tab
+@key c c c
+@key v
+@sleep 1
+@shot ft-zh-hans
+@key v
+@sleep 1
+@shot ft-zh-hant
+@key v
+@sleep 1
+@shot ft-ko
+T2 still running after 16 screens and the form changes :: pgrep -x nz-fonttest
+@key shift
+@key esc
+@sleep 3
+@shot ft-back
+T3 Esc leaves; the launcher is back :: ! pgrep -x nz-fonttest && pgrep -x nz-launcher

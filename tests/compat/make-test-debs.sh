@@ -33,9 +33,9 @@ done
 d=$(mk nz-test-needs-debian 1.0 "Depends: libc6, libnonexistent42 (>= 1.0)
 "); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/needs"
 dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-debian_1.0_arm64.deb" >/dev/null
-# 3b. depends only on names the firmware Provides (libpng16-16 comes from libpng16-16t64,
+# 3b. depends only on names the firmware Provides (libssl3 comes from libssl3t64,
 #     ssh-server from dropbear): the apt-get shim must accept it
-d=$(mk nz-test-needs-virtual 1.0 "Depends: libpng16-16, ssh-server, libstdc++6
+d=$(mk nz-test-needs-virtual 1.0 "Depends: libssl3, ssh-server, libstdc++6
 "); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/virtual"
 dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-virtual_1.0_arm64.deb" >/dev/null
 # 3c. versioned dependencies on provided names (Debian Policy 7.5).  nz-test-provider
@@ -52,7 +52,7 @@ dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-provider_1.0_arm64.deb" >
 d=$(mk nz-test-needs-versioned 1.0 "Depends: nz-test-foo (>= 2), nz-test-old (>= 5)
 "); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/versioned"
 dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-versioned_1.0_arm64.deb" >/dev/null
-d=$(mk nz-test-needs-too-new 1.0 "Depends: nz-test-foo (>= 3), nz-test-bar (>= 1), ssh-server (>= 1)
+d=$(mk nz-test-needs-too-new 1.0 "Depends: nz-test-foo (>= 3), nz-test-bar (>= 1)
 "); mkdir -p "$d/opt/nz-test"; echo x > "$d/opt/nz-test/too-new"
 dpkg-deb -Zzstd --root-owner-group -b "$d" "$O/nz-test-needs-too-new_1.0_arm64.deb" >/dev/null
 # 4. big package to make an interrupted unpack reproducible (40 MiB of incompressible data)

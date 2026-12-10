@@ -1,0 +1,721 @@
+From: NimbleZero <https://github.com/djkaos81/NimbleZero>
+Subject: [PATCH] Vgm_Emu: Yamaha FM chips by ymfm
+
+Play VGM files of the YM2151, YM2203, YM2608, YM2610, YM2610B, YM3526,
+YM3812, Y8950 and YMF262 (up to two of each), with their sample ROMs from VGM
+data blocks, by ymfm (BSD-3-Clause, Aaron Giles) through a new Ymfm_Emu class.
+The ymfm sources go into gme/ext/ymfm before the build (NimbleZero copies them
+there from its ymfm package, with its patch for muting and peaks).  Voices of
+such files: those of the chips, then one each for a YM2612, a YM2413 and the
+PSG.  C++17 for ymfm.
+
+Signed-off-by: NimbleZero <https://github.com/djkaos81/NimbleZero>
+---
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -71,7 +71,7 @@
+ option(GME_BUILD_TESTING "Build demo tests" ${BUILD_TESTING})
+ option(GME_BUILD_EXAMPLES "Add example project build rules" ${GME_IS_ROOT})
+ 
+-set(CMAKE_CXX_STANDARD 11)
++set(CMAKE_CXX_STANDARD 17)   # NimbleZero: 17 for ymfm and Ymfm_Emu (was 11)
+ set(CMAKE_CXX_STANDARD_REQUIRED ON)
+ set(CMAKE_CXX_EXTENSIONS OFF)
+ 
+--- a/gme/CMakeLists.txt
++++ b/gme/CMakeLists.txt
+@@ -210,6 +210,16 @@
+                 Vgm_Emu_Impl.h
+                 Ym2413_Emu.cpp
+                 Ym2413_Emu.h
++                # NimbleZero: Yamaha FM chips by ymfm (BSD-3-Clause)
++                Ymfm_Emu.cpp
++                Ymfm_Emu.h
++                ext/ymfm/ymfm_adpcm.cpp
++                ext/ymfm/ymfm_misc.cpp
++                ext/ymfm/ymfm_opl.cpp
++                ext/ymfm/ymfm_opm.cpp
++                ext/ymfm/ymfm_opn.cpp
++                ext/ymfm/ymfm_pcm.cpp
++                ext/ymfm/ymfm_ssg.cpp
+         )
+ endif()
+ 
+--- a/gme/Vgm_Emu.cpp
++++ b/gme/Vgm_Emu.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "Vgm_Emu.h"
+ 
++#include <stdio.h> // NimbleZero: snprintf
++
+ #include "blargg_endian.h"
+ #include <string.h>
+ #include <math.h>
+@@ -36,9 +38,14 @@
+ 	ay_on = scc_on = msx_voices = false;
+ 	set_type( gme_vgm_type );
+ 
+-	static int const types [8] = {
++	static int const types [32] = {   // NimbleZero: 32 (voices of FM chips, all of type 0)
+ 		wave_type | 1, wave_type | 0, wave_type | 2, noise_type | 0
+ 	};
++	ymfm_voices = false;
++	v_count = 0;
++	ymfm_count = 0;
++	for ( int k = 0; k < Ymfm_Emu::chip_types; k++ )
++		ymfm_slot [k] [0] = ymfm_slot [k] [1] = -1;
+ 	set_voice_types( types );
+ 
+ 	set_silence_lookahead( 1 ); // tracks should already be trimmed
+@@ -305,8 +312,75 @@
+ 
+ }
+ 
++// NimbleZero: the voice list of a file with ymfm chips
++void Vgm_Emu::ymfm_setup_voices()
++{
++	static const char* const tag [Ymfm_Emu::chip_types] = { "OPM", "OPN", "OPNA", "OPNB", "OPNB", "OPL", "OPL2", "Y8950", "OPL3" };
++	ymfm_voices = ymfm_count > 0;
++	v_count = 0;
++	if ( !ymfm_voices )
++		return;
++	bool psg = get_le32( header().psg_rate ) || ay_on || scc_on;
++	bool alone = ymfm_count == 1 && !ym2612[0].enabled() && !ym2413[0].enabled() && !psg;
++	for ( int k = 0; k < Ymfm_Emu::chip_types; k++ )
++		for ( int c = 0; c < 2; c++ )
++		{
++			int s = ymfm_slot [k] [c];
++			if ( s < 0 )
++				continue;
++			for ( int i = 0; i < ymfm [s].voice_count() && v_count < v_max - 3; i++ )
++			{
++				v_slot [v_count] = (signed char) s;
++				v_local [v_count] = (signed char) i;
++				if ( alone )
++					snprintf( v_name [v_count], sizeof v_name [0], "%s", ymfm [s].voice_name( i ) );
++				else
++					snprintf( v_name [v_count], sizeof v_name [0], "%s%s %s", tag [ymfm [s].chip()], c ? "#2" : "", ymfm [s].voice_name( i ) );
++				v_count++;
++			}
++		}
++	if ( ym2612[0].enabled() ) { v_slot [v_count] = v_group_opn2; snprintf( v_name [v_count++], sizeof v_name [0], "YM2612" ); }
++	if ( ym2413[0].enabled() ) { v_slot [v_count] = v_group_opll; snprintf( v_name [v_count++], sizeof v_name [0], "YM2413" ); }
++	if ( psg ) { v_slot [v_count] = v_group_psg; snprintf( v_name [v_count++], sizeof v_name [0], "PSG" ); }
++	for ( int i = 0; i < v_count; i++ )
++		v_names [i] = v_name [i];
++	set_voice_count( v_count );
++	set_voice_names( v_names );
++}
++
+ void Vgm_Emu::mute_voices_( int mask )
+ {
++	if ( ymfm_voices ) // NimbleZero
++	{
++		Classic_Emu::mute_voices_( mask );
++		dac_synth.output( &blip_buf );
++		int local [ymfm_max] = { 0 };
++		bool opn2 = false, opll = false, psg_m = false;
++		for ( int i = 0; i < v_count; i++ )
++		{
++			if ( !(mask >> i & 1) ) continue;
++			if ( v_slot [i] >= 0 ) local [v_slot [i]] |= 1 << v_local [i];
++			else if ( v_slot [i] == v_group_opn2 ) opn2 = true;
++			else if ( v_slot [i] == v_group_opll ) opll = true;
++			else psg_m = true;
++		}
++		for ( int s = 0; s < ymfm_count; s++ )
++			ymfm [s].mute_voices( local [s] );
++		for ( int c = 0; c < 2; c++ )
++		{
++			if ( ym2612[c].enabled() ) ym2612[c].mute_voices( opn2 ? 0x3F : 0 );
++			if ( ym2413[c].enabled() ) ym2413[c].mute_voices( opll ? 0x3FFF : 0 );
++		}
++		if ( ym2612[0].enabled() )
++			dac_synth.volume( opn2 ? 0.0 : 0.1115 / 256 * fm_gain * gain() );
++		psg[0].output( psg_m ? 0 : &blip_buf );
++		if ( psg_dual )
++			psg[1].output( psg_m ? 0 : &blip_buf );
++		ay.output( psg_m || !ay_on ? 0 : &blip_buf );
++		scc.output( psg_m || !scc_on ? 0 : &blip_buf );
++		return;
++	}
++
+ 	Classic_Emu::mute_voices_( mask );
+ 	dac_synth.output( &blip_buf );
+ 	if ( uses_fm )
+@@ -403,11 +477,23 @@
+ 	else if ( msx_voices )
+ 		set_voice_count( 8 );
+ 	set_voice_names( msx_voices ? msx_names : !uses_fm ? psg_names : ym2413[0].enabled() && !ym2612[0].enabled() ? opll_names : fm_names );
++	ymfm_setup_voices();
+ 
+ 	// do after FM in case output buffer is changed
+ 	return Classic_Emu::setup_buffer( psg_rate );
+ }
+ 
++// NimbleZero: a 32-bit value of the header beyond the 64 bytes of header_t, 0 if this file's
++// header is shorter or older
++long Vgm_Emu::header_clock( int offset, long min_version ) const
++{
++	long version = get_le32( header().version );
++	long end = version >= 0x150 && get_le32( header().data_offset ) ? 0x34 + get_le32( header().data_offset ) : 0x40;
++	if ( version < min_version || end < offset + 4 || data + offset + 4 > data_end )
++		return 0;
++	return (long) get_le32( data + offset );
++}
++
+ blargg_err_t Vgm_Emu::setup_fm()
+ {
+ 	long ym2612_rate = get_le32( header().ym2612_rate );
+@@ -461,6 +547,38 @@
+ 		set_voice_count( 8 );
+ 	}
+ 
++	// NimbleZero: Yamaha FM chips by ymfm, from their clocks in the header (bit 30: two chips;
++	// YM2610 bit 31: YM2610B)
++	ymfm_count = 0;
++	for ( int k = 0; k < Ymfm_Emu::chip_types; k++ )
++		ymfm_slot [k] [0] = ymfm_slot [k] [1] = -1;
++	{
++		static const struct { int kind; int offset; long version; } hc [] = {
++			{ Ymfm_Emu::ym2151, 0x30, 0x110 }, { Ymfm_Emu::ym2203, 0x44, 0x151 }, { Ymfm_Emu::ym2608, 0x48, 0x151 },
++			{ Ymfm_Emu::ym2610, 0x4C, 0x151 }, { Ymfm_Emu::ym3812, 0x50, 0x151 }, { Ymfm_Emu::ym3526, 0x54, 0x151 },
++			{ Ymfm_Emu::y8950, 0x58, 0x151 }, { Ymfm_Emu::ymf262, 0x5C, 0x151 }
++		};
++		for ( unsigned i = 0; i < sizeof hc / sizeof hc [0]; i++ )
++		{
++			long clock = header_clock( hc [i].offset, hc [i].version );
++			if ( !(clock & 0x3FFFFFFF) )
++				continue;
++			int chip = hc [i].kind == Ymfm_Emu::ym2610 && (clock & 0x80000000) ? Ymfm_Emu::ym2610b : hc [i].kind;
++			for ( int c = 0; c < ((clock & 0x40000000) ? 2 : 1) && ymfm_count < ymfm_max; c++ )
++			{
++				if ( !uses_fm )
++				{
++					uses_fm = true;
++					Dual_Resampler::setup( fm_rate / blip_buf.sample_rate(), rolloff, fm_gain * gain() );
++				}
++				Ym_Emu<Ymfm_Emu>& e = ymfm [ymfm_count];
++				RETURN_ERR( e.set_rate( chip, fm_rate, (double) (clock & 0x3FFFFFFF) ) );
++				e.enable( true );
++				ymfm_slot [hc [i].kind] [c] = ymfm_count++;
++			}
++		}
++	}
++
+ 	if ( uses_fm )
+ 	{
+ 		RETURN_ERR( Dual_Resampler::reset( blip_buf.length() * blip_buf.sample_rate() / 1000 ) );
+@@ -502,8 +620,35 @@
+ 
+ int Vgm_Emu::voice_levels( int* out, int max )
+ {
+-	int v [8] = { 0 }, n;
+-	if ( msx_voices )
++	int v [v_max] = { 0 }, n;
++	if ( ymfm_voices )
++	{
++		n = v_count;
++		for ( int i = 0; i < n; i++ )
++		{
++			int l = 0;
++			if ( v_slot [i] >= 0 )
++				l = ymfm [v_slot [i]].level( v_local [i] );
++			else if ( v_slot [i] == v_group_opn2 )
++			{
++				for ( int c = 0; c < 2; c++ ) if ( ym2612[c].enabled() ) for ( int k = 0; k < 6; k++ ) { int x = ym2612_level( ym2612[c], k ); if ( x > l ) l = x; }
++				if ( dac_max > dac_min && (dac_max - dac_min) * 128 > l ) l = (dac_max - dac_min) * 128;
++			}
++			else if ( v_slot [i] == v_group_opll )
++			{
++				for ( int c = 0; c < 2; c++ ) if ( ym2413[c].enabled() ) for ( int k = 0; k < 14; k++ ) { int x = ym2413[c].level( k ); if ( x > l ) l = x; }
++			}
++			else
++			{
++				l = psg_level( psg[0] );
++				if ( psg_dual && psg_level( psg[1] ) > l ) l = psg_level( psg[1] );
++				for ( int k = 0; k < Ay_Apu::osc_count; k++ ) if ( ay_on && ay.osc_level( k ) > l ) l = ay.osc_level( k );
++				for ( int k = 0; k < Scc_Apu::osc_count; k++ ) if ( scc_on && scc.osc_level( k ) > l ) l = scc.osc_level( k );
++			}
++			v [i] = l;
++		}
++	}
++	else if ( msx_voices )
+ 	{
+ 		n = 8;
+ 		for ( int i = 0; i < Ay_Apu::osc_count; i++ ) if ( ay_on ) v [i] = ay.osc_level( i );
+@@ -571,6 +716,8 @@
+ 
+ 	if ( uses_fm )
+ 	{
++		for ( int s = 0; s < ymfm_count; s++ ) // NimbleZero
++			ymfm [s].reset();
+ 		if ( ym2413[0].enabled() )
+ 			ym2413[0].reset();
+ 
+--- a/gme/Vgm_Emu.h
++++ b/gme/Vgm_Emu.h
+@@ -84,6 +84,18 @@
+ 	bool disable_oversampling_;
+ 	bool uses_fm;
+ 	blargg_err_t setup_fm();
++
++	// NimbleZero: with Yamaha FM chips by ymfm the voices are theirs, then one for a YM2612,
++	// one for a YM2413 and one for the PSG (SN76489, AY-3-8910, SCC); v_slot: ymfm slot, or
++	// v_group_* below; v_local: voice of that chip
++	enum { v_max = 32, v_group_opn2 = -1, v_group_opll = -2, v_group_psg = -3 };
++	bool ymfm_voices;
++	int v_count;
++	signed char v_slot [v_max], v_local [v_max];
++	char v_name [v_max] [12];
++	const char* v_names [v_max];
++	void ymfm_setup_voices();
++	long header_clock( int offset, long min_version ) const;
+ };
+ 
+ #endif
+--- a/gme/Vgm_Emu_Impl.cpp
++++ b/gme/Vgm_Emu_Impl.cpp
+@@ -120,6 +120,13 @@
+ 		dac_amp |= dac_disabled;
+ }
+ 
++void Vgm_Emu_Impl::ymfm_write( vgm_time_t t, int kind, int chip, int port, int addr, int data )
++{
++	int s = ymfm_slot [kind] [chip & 1];
++	if ( s >= 0 && ymfm [s].run_until( to_fm_time( t ) ) )
++		ymfm [s].write( port, addr, data );
++}
++
+ blip_time_t Vgm_Emu_Impl::run_commands( vgm_time_t end_time )
+ {
+ 	vgm_time_t vgm_time = this->vgm_time;
+@@ -232,6 +239,19 @@
+ 			pos += 2;
+ 			break;
+ 
++		// NimbleZero: Yamaha FM chips (ymfm); 0xA4-0xAF: the second chip of each
++		case 0x54: case 0xA4: ymfm_write( vgm_time, Ymfm_Emu::ym2151, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x55: case 0xA5: ymfm_write( vgm_time, Ymfm_Emu::ym2203, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x56: case 0xA6: ymfm_write( vgm_time, Ymfm_Emu::ym2608, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x57: case 0xA7: ymfm_write( vgm_time, Ymfm_Emu::ym2608, pos [-1] >> 7, 1, pos [0], pos [1] ); pos += 2; break;
++		case 0x58: case 0xA8: ymfm_write( vgm_time, Ymfm_Emu::ym2610, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x59: case 0xA9: ymfm_write( vgm_time, Ymfm_Emu::ym2610, pos [-1] >> 7, 1, pos [0], pos [1] ); pos += 2; break;
++		case 0x5A: case 0xAA: ymfm_write( vgm_time, Ymfm_Emu::ym3812, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x5B: case 0xAB: ymfm_write( vgm_time, Ymfm_Emu::ym3526, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x5C: case 0xAC: ymfm_write( vgm_time, Ymfm_Emu::y8950, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x5E: case 0xAE: ymfm_write( vgm_time, Ymfm_Emu::ymf262, pos [-1] >> 7, 0, pos [0], pos [1] ); pos += 2; break;
++		case 0x5F: case 0xAF: ymfm_write( vgm_time, Ymfm_Emu::ymf262, pos [-1] >> 7, 1, pos [0], pos [1] ); pos += 2; break;
++
+ 		case 0xA0: // NimbleZero: AY-3-8910 register, data (second chip: bit 7, not played)
+ 			if ( ay_on && pos [0] < 0x10 )
+ 				ay.write( to_blip_time( vgm_time ), pos [0], pos [1] );
+@@ -256,6 +276,18 @@
+ 			pos += 6;
+ 			if ( type == pcm_block_type )
+ 				pcm_data = pos;
++			else if ( (type >= 0x81 && type <= 0x83) || type == 0x88 ) // NimbleZero: sample ROMs of FM chips
++			{
++				// 0x81 YM2608 ADPCM, 0x82 YM2610 ADPCM-A, 0x83 YM2610 ADPCM-B, 0x88 Y8950 ADPCM;
++				// the size's bit 31 marks the second chip; then ROM size and start address
++				int chip = (int) (size >> 31 & 1), kind = type == 0x82 ? 0 : 1;
++				long n = size & 0x7FFFFFFF;
++				int t = type == 0x81 ? Ymfm_Emu::ym2608 : type == 0x88 ? Ymfm_Emu::y8950 : Ymfm_Emu::ym2610;
++				int s = ymfm_slot [t] [chip];
++				if ( s >= 0 && n > 8 && pos + n <= data_end )
++					ymfm [s].write_rom( kind, (long) get_le32( pos ), (long) get_le32( pos + 4 ), pos + 8, n - 8 );
++				size = n;
++			}
+ 			pos += size;
+ 			break;
+ 		}
+@@ -308,18 +340,16 @@
+ 		vgm_time++;
+ 	//debug_printf( "pairs: %d, min_pairs: %d\n", pairs, min_pairs );
+ 
+-	if ( ym2612[0].enabled() )
+-	{
+-		ym2612[0].begin_frame( buf );
+-		if ( ym2612[1].enabled() )
+-			ym2612[1].begin_frame( buf );
+-		memset( buf, 0, pairs * stereo * sizeof *buf );
+-	}
+-	else if ( ym2413[0].enabled() )
++	// NimbleZero: every FM chip adds into buf (ymfm chips too, and a YM2612 with a YM2413)
++	if ( any_fm_enabled() )
+ 	{
+-		ym2413[0].begin_frame( buf );
+-		if ( ym2413[1].enabled() )
+-			ym2413[1].begin_frame( buf );
++		for ( int c = 0; c < 2; c++ )
++		{
++			if ( ym2612[c].enabled() ) ym2612[c].begin_frame( buf );
++			if ( ym2413[c].enabled() ) ym2413[c].begin_frame( buf );
++		}
++		for ( int s = 0; s < ymfm_count; s++ )
++			ymfm [s].begin_frame( buf );
+ 		memset( buf, 0, pairs * stereo * sizeof *buf );
+ 	}
+ 
+@@ -334,6 +364,8 @@
+ 		ym2413[0].run_until( pairs );
+ 	if ( ym2413[1].enabled() )
+ 		ym2413[1].run_until( pairs );
++	for ( int s = 0; s < ymfm_count; s++ )
++		ymfm [s].run_until( pairs );
+ 
+ 	fm_time_offset = (vgm_time * fm_time_factor + fm_time_offset) -
+ 			((long) pairs << fm_time_bits);
+--- a/gme/Vgm_Emu_Impl.h
++++ b/gme/Vgm_Emu_Impl.h
+@@ -11,6 +11,7 @@
+ #include "Sms_Apu.h"
+ #include "Ay_Apu.h"
+ #include "Kss_Scc_Apu.h"
++#include "Ymfm_Emu.h"
+ 
+ template<class Emu>
+ class Ym_Emu : public Emu {
+@@ -75,6 +76,15 @@
+ 	Scc_Apu scc;
+ 	bool ay_on, scc_on, msx_voices;   // msx_voices: the voices are those of the AY and SCC
+ 
++	// NimbleZero: Yamaha FM chips by ymfm (Ymfm_Emu), up to two of each kind; ymfm_slot gives
++	// the index in ymfm of chip c of a kind (Ymfm_Emu::chip_t), -1 if the file has none
++	enum { ymfm_max = 8 };
++	Ym_Emu<Ymfm_Emu> ymfm [ymfm_max];
++	int ymfm_count;
++	int ymfm_slot [Ymfm_Emu::chip_types] [2];
++	void ymfm_write( vgm_time_t, int kind, int chip, int port, int addr, int data );
++	bool any_fm_enabled() const { return ym2612[0].enabled() || ym2413[0].enabled() || ymfm_count > 0; }
++
+ 	friend class Vgm_Emu;
+ };
+ 
+--- a/gme/Ymfm_Emu.cpp
++++ b/gme/Ymfm_Emu.cpp
+@@ -0,0 +1,270 @@
++// Yamaha FM sound chips for the VGM player, emulated by ymfm.  NimbleZero.
++
++// Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
++
++#include "Ymfm_Emu.h"
++
++#include <stdio.h>
++#include <string.h>
++#include <vector>
++#include "ext/ymfm/ymfm_opm.h"
++#include "ext/ymfm/ymfm_opn.h"
++#include "ext/ymfm/ymfm_opl.h"
++
++/* Copyright (C) 2026 NimbleZero. This module is free software; you can redistribute it and/or
++modify it under the terms of the GNU Lesser General Public License as published by the Free
++Software Foundation; either version 2.1 of the License, or (at your option) any later version.
++This module is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
++even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++Lesser General Public License for more details. */
++
++namespace {
++
++// sample memories, read by the chips through the interface
++struct Mem_If : ymfm::ymfm_interface {
++	std::vector<uint8_t> rom [2];            // 0 ADPCM-A, 1 ADPCM-B
++	uint8_t ymfm_external_read( ymfm::access_class type, uint32_t address ) override
++	{
++		int k = type == ymfm::ACCESS_ADPCM_A ? 0 : type == ymfm::ACCESS_ADPCM_B ? 1 : -1;
++		return k >= 0 && address < rom [k].size() ? rom [k] [address] : 0;
++	}
++	void ymfm_external_write( ymfm::access_class type, uint32_t address, uint8_t data ) override
++	{
++		if ( type == ymfm::ACCESS_ADPCM_B ) // YM2608 and Y8950: their sample RAM
++		{
++			if ( address >= rom [1].size() )
++				rom [1].resize( address + 1 );
++			rom [1] [address] = data;
++		}
++	}
++};
++
++// where a voice is: engine (0 FM, 1 SSG, 2 ADPCM-A, 3 ADPCM-B) and its channels
++struct voice_t { char name [8]; uint8_t engine; uint32_t mask; };
++
++// one chip, behind a common face; C gives access to the engines of the ymfm class
++struct Chip {
++	virtual ~Chip() { }
++	virtual void reset() = 0;
++	virtual void write( uint32_t offset, uint8_t data ) = 0;
++	virtual uint32_t rate( uint32_t clock ) = 0;
++	virtual void next( int32_t* lr ) = 0;                  // one stereo sample
++	virtual void mute( uint32_t const m [4] ) = 0;
++	virtual int32_t peak( int engine, int channel ) = 0;   // and clear it
++};
++
++template<class C, int Kind>
++struct Chip_T : Chip, C {
++	explicit Chip_T( ymfm::ymfm_interface& i ) : C( i ) { }
++	typename C::output_data o;
++	void reset() override { C::reset(); }
++	void write( uint32_t offset, uint8_t data ) override { C::write( offset, data ); }
++	uint32_t rate( uint32_t clock ) override { return C::sample_rate( clock ); }
++	void next( int32_t* lr ) override;
++	void mute( uint32_t const m [4] ) override;
++	int32_t peak( int engine, int ch ) override;
++};
++
++// mixing of each kind of chip (as in MAME's drivers: SSG at the level of the FM part)
++enum { k_opm, k_opn, k_opna, k_opl, k_opl_adpcm, k_opl3 };
++
++template<class C, int Kind> void Chip_T<C,Kind>::next( int32_t* lr )
++{
++	C::generate( &o, 1 );
++	switch ( Kind )
++	{
++	case k_opm: lr [0] = o.data [0]; lr [1] = o.data [1]; break;
++	case k_opn: lr [0] = lr [1] = o.data [0] + o.data [1] + o.data [2] + o.data [3]; break;
++	case k_opna: lr [0] = o.data [0] + o.data [2] / 2; lr [1] = o.data [1] + o.data [2] / 2; break;
++	case k_opl: case k_opl_adpcm: lr [0] = lr [1] = o.data [0] * 2; break;   // OPL output is half as loud
++	case k_opl3: lr [0] = o.data [0] + o.data [2]; lr [1] = o.data [1] + o.data [3]; break;   // no shift in ymfm
++	}
++}
++
++// the engines each kind has (ymfm keeps them protected; reached here as a derived class)
++template<class C> struct has_ssg { static constexpr bool v = false; };
++template<> struct has_ssg<ymfm::ym2203> { static constexpr bool v = true; };
++template<> struct has_ssg<ymfm::ym2608> { static constexpr bool v = true; };
++template<> struct has_ssg<ymfm::ym2610> { static constexpr bool v = true; };
++template<> struct has_ssg<ymfm::ym2610b> { static constexpr bool v = true; };
++template<class C> struct has_a { static constexpr bool v = false; };
++template<> struct has_a<ymfm::ym2608> { static constexpr bool v = true; };
++template<> struct has_a<ymfm::ym2610> { static constexpr bool v = true; };
++template<> struct has_a<ymfm::ym2610b> { static constexpr bool v = true; };
++template<class C> struct has_b { static constexpr bool v = false; };
++template<> struct has_b<ymfm::ym2608> { static constexpr bool v = true; };
++template<> struct has_b<ymfm::ym2610> { static constexpr bool v = true; };
++template<> struct has_b<ymfm::ym2610b> { static constexpr bool v = true; };
++template<> struct has_b<ymfm::y8950> { static constexpr bool v = true; };
++
++template<class C, int Kind> void Chip_T<C,Kind>::mute( uint32_t const m [4] )
++{
++	C::m_fm.nz_mute = m [0];
++	if constexpr ( has_ssg<C>::v ) C::m_ssg.nz_mute = m [1];
++	if constexpr ( has_a<C>::v ) C::m_adpcm_a.nz_mute = m [2];
++	if constexpr ( has_b<C>::v ) C::m_adpcm_b.nz_mute = m [3];
++}
++
++template<class C, int Kind> int32_t Chip_T<C,Kind>::peak( int engine, int ch )
++{
++	int32_t p = 0;
++	if ( engine == 0 ) { p = C::m_fm.nz_peak [ch]; C::m_fm.nz_peak [ch] = 0; }
++	if constexpr ( has_ssg<C>::v ) if ( engine == 1 ) { p = C::m_ssg.nz_peak [ch]; C::m_ssg.nz_peak [ch] = 0; }
++	if constexpr ( has_a<C>::v ) if ( engine == 2 ) { p = C::m_adpcm_a.nz_peak [ch]; C::m_adpcm_a.nz_peak [ch] = 0; }
++	if constexpr ( has_b<C>::v ) if ( engine == 3 ) { p = C::m_adpcm_b.nz_peak; C::m_adpcm_b.nz_peak = 0; }
++	return p;
++}
++
++} // namespace
++
++struct Ymfm_Emu::impl {
++	Mem_If intf;
++	Chip* chip = nullptr;
++	voice_t voices [max_voices];
++	double step = 1, pos = 0;                // chip samples per output sample; place between two
++	int32_t prev [2] = { 0, 0 }, next [2] = { 0, 0 };
++	double dc_in [2] = { 0, 0 }, dc_out [2] = { 0, 0 };   // DC blocker: the SSG's pulses are one-sided
++	void sample( int32_t* lr )
++	{
++		chip->next( lr );
++		for ( int c = 0; c < 2; c++ )
++		{
++			double x = lr [c];
++			dc_out [c] = x - dc_in [c] + 0.9995 * dc_out [c];   // about 4 Hz at 55 kHz
++			dc_in [c] = x;
++			lr [c] = (int32_t) (dc_out [c] * 0.5);           // as loud as the YM2612 (Nuked) of the VGM player
++		}
++	}
++	int fm_scale = 1;                        // peaks of the FM part are this much below full
++	~impl() { delete chip; }
++};
++
++Ymfm_Emu::Ymfm_Emu() : p( new impl ), type_( -1 ), voice_count_( 0 ) { }
++Ymfm_Emu::~Ymfm_Emu() { delete p; }
++
++static void add_voices( voice_t* v, int* n, const char* prefix, int engine, int count, int first, uint32_t chans )
++{
++	// one voice per channel set in chans, named prefix 1, 2, ...
++	int k = first;
++	for ( int c = 0; c < 32 && *n < Ymfm_Emu::max_voices; c++ )
++		if ( chans >> c & 1 )
++		{
++			voice_t& x = v [(*n)++];
++			snprintf( x.name, sizeof x.name, count > 1 ? "%s %d" : "%s", prefix, k++ );
++			x.engine = (uint8_t) engine;
++			x.mask = 1u << c;
++		}
++}
++
++const char* Ymfm_Emu::set_rate( int chip, double sample_rate, double clock_rate )
++{
++	delete p->chip; p->chip = nullptr; voice_count_ = 0;
++	type_ = chip;
++	voice_t* v = p->voices; int* n = &voice_count_;
++	switch ( chip )
++	{
++	case ym2151: p->chip = new Chip_T<ymfm::ym2151, k_opm>( p->intf ); add_voices( v, n, "FM", 0, 8, 1, 0xFF ); break;
++	case ym2203: p->chip = new Chip_T<ymfm::ym2203, k_opn>( p->intf ); add_voices( v, n, "FM", 0, 3, 1, 0x07 ); add_voices( v, n, "SSG", 1, 3, 1, 0x07 ); break;
++	case ym2608: p->chip = new Chip_T<ymfm::ym2608, k_opna>( p->intf ); add_voices( v, n, "FM", 0, 6, 1, 0x3F ); add_voices( v, n, "SSG", 1, 3, 1, 0x07 );
++		add_voices( v, n, "Rhythm", 2, 1, 1, 0x3F ); v [*n - 1].mask = 0x3F; add_voices( v, n, "ADPCM", 3, 1, 1, 1 ); break;
++	case ym2610: p->chip = new Chip_T<ymfm::ym2610, k_opna>( p->intf ); add_voices( v, n, "FM", 0, 4, 1, 0x36 ); add_voices( v, n, "SSG", 1, 3, 1, 0x07 );
++		add_voices( v, n, "PCM", 2, 6, 1, 0x3F ); add_voices( v, n, "ADPCM", 3, 1, 1, 1 ); break;
++	case ym2610b: p->chip = new Chip_T<ymfm::ym2610b, k_opna>( p->intf ); add_voices( v, n, "FM", 0, 6, 1, 0x3F ); add_voices( v, n, "SSG", 1, 3, 1, 0x07 );
++		add_voices( v, n, "PCM", 2, 6, 1, 0x3F ); add_voices( v, n, "ADPCM", 3, 1, 1, 1 ); break;
++	case ym3526: p->chip = new Chip_T<ymfm::ym3526, k_opl>( p->intf ); add_voices( v, n, "FM", 0, 9, 1, 0x1FF ); break;
++	case ym3812: p->chip = new Chip_T<ymfm::ym3812, k_opl>( p->intf ); add_voices( v, n, "FM", 0, 9, 1, 0x1FF ); break;
++	case y8950: p->chip = new Chip_T<ymfm::y8950, k_opl_adpcm>( p->intf ); add_voices( v, n, "FM", 0, 9, 1, 0x1FF ); add_voices( v, n, "ADPCM", 3, 1, 1, 1 ); break;
++	case ymf262: p->chip = new Chip_T<ymfm::ymf262, k_opl3>( p->intf ); add_voices( v, n, "FM", 0, 18, 1, 0x3FFFF ); break;
++	default: type_ = -1; return "Unknown FM chip";
++	}
++	if ( !p->chip )
++		return "Out of memory";
++	// OPN family: the lowest internal rate ymfm offers (the FM part's own rate; the SSG
++	// averaged down to it); the highest (default) costs several times as much
++	if ( chip == ym2203 ) static_cast<Chip_T<ymfm::ym2203, k_opn>*>( p->chip )->set_fidelity( ymfm::OPN_FIDELITY_MIN );
++	if ( chip == ym2608 ) static_cast<Chip_T<ymfm::ym2608, k_opna>*>( p->chip )->set_fidelity( ymfm::OPN_FIDELITY_MIN );
++	if ( chip == ym2610 ) static_cast<Chip_T<ymfm::ym2610, k_opna>*>( p->chip )->set_fidelity( ymfm::OPN_FIDELITY_MIN );
++	if ( chip == ym2610b ) static_cast<Chip_T<ymfm::ym2610b, k_opna>*>( p->chip )->set_fidelity( ymfm::OPN_FIDELITY_MIN );
++	uint32_t r = p->chip->rate( (uint32_t) clock_rate );
++	if ( !r || sample_rate <= 0 )
++		return "Bad FM chip clock";
++	p->step = (double) r / sample_rate;
++	reset();
++	return 0;
++}
++
++const char* Ymfm_Emu::voice_name( int i ) const { return (unsigned) i < (unsigned) voice_count_ ? p->voices [i].name : ""; }
++
++void Ymfm_Emu::reset()
++{
++	if ( !p->chip ) return;
++	p->chip->reset();
++	p->pos = 1; p->prev [0] = p->prev [1] = p->next [0] = p->next [1] = 0;
++	p->dc_in [0] = p->dc_in [1] = p->dc_out [0] = p->dc_out [1] = 0;
++}
++
++void Ymfm_Emu::write( int port, int addr, int data )
++{
++	if ( !p->chip ) return;
++	p->chip->write( port * 2, (uint8_t) addr );
++	p->chip->write( port * 2 + 1, (uint8_t) data );
++}
++
++void Ymfm_Emu::write_rom( int kind, long total, long start, unsigned char const* data, long size )
++{
++	if ( kind < 0 || kind > 1 || start < 0 || size <= 0 ) return;
++	std::vector<uint8_t>& m = p->intf.rom [kind];
++	long need = start + size > total ? start + size : total;
++	if ( need > (64L << 20) ) return;                     // more than any of these chips can address
++	if ( (long) m.size() < need ) m.resize( need, 0 );
++	memcpy( &m [start], data, size );
++}
++
++void Ymfm_Emu::mute_voices( int mask )
++{
++	if ( !p->chip ) return;
++	uint32_t m [4] = { 0, 0, 0, 0 };
++	for ( int i = 0; i < voice_count_; i++ )
++		if ( mask >> i & 1 )
++			m [p->voices [i].engine] |= p->voices [i].mask;
++	p->chip->mute( m );
++}
++
++int Ymfm_Emu::level( int i )
++{
++	if ( !p->chip || (unsigned) i >= (unsigned) voice_count_ ) return 0;
++	voice_t const& v = p->voices [i];
++	int32_t pk = 0;
++	for ( int c = 0; c < 32; c++ )
++		if ( v.mask >> c & 1 )
++		{
++			int32_t x = p->chip->peak( v.engine, c );
++			if ( x > pk ) pk = x;
++		}
++	pk *= 2;                                              // ymfm's parts reach about half scale
++	return pk > 32767 ? 32767 : pk;
++}
++
++// linear interpolation from the chip's own rate to the VGM player's FM rate
++void Ymfm_Emu::run( int pair_count, sample_t* out )
++{
++	if ( !p->chip ) return;
++	impl& s = *p;
++	while ( pair_count-- > 0 )
++	{
++		while ( s.pos >= 1.0 )
++		{
++			s.prev [0] = s.next [0]; s.prev [1] = s.next [1];
++			s.sample( s.next );
++			s.pos -= 1.0;
++		}
++		for ( int c = 0; c < 2; c++ )
++		{
++			int v = out [c] + (int) (s.prev [c] + (s.next [c] - s.prev [c]) * s.pos);
++			if ( (short) v != v ) v = v < 0 ? -32768 : 32767;
++			out [c] = (sample_t) v;
++		}
++		out += 2;
++		s.pos += s.step;
++	}
++}
+--- a/gme/Ymfm_Emu.h
++++ b/gme/Ymfm_Emu.h
+@@ -0,0 +1,50 @@
++// Yamaha FM sound chips for the VGM player, emulated by ymfm (ext/ymfm, BSD-3-Clause, Aaron
++// Giles): YM2151 (OPM), YM2203 (OPN), YM2608 (OPNA), YM2610 and YM2610B (OPNB), YM3526 (OPL),
++// YM3812 (OPL2), Y8950 (MSX-AUDIO) and YMF262 (OPL3).  NimbleZero.
++
++// Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
++#ifndef YMFM_EMU_H
++#define YMFM_EMU_H
++
++class Ymfm_Emu {
++public:
++	enum chip_t { ym2151, ym2203, ym2608, ym2610, ym2610b, ym3526, ym3812, y8950, ymf262, chip_types };
++
++	Ymfm_Emu();
++	~Ymfm_Emu();
++
++	// Create the chip, which then makes sample_rate samples a second from a clock of
++	// clock_rate Hz.  Returns 0, or an error.
++	const char* set_rate( int chip, double sample_rate, double clock_rate );
++	int chip() const { return type_; }
++
++	// Reset to power-up state
++	void reset();
++
++	// Write data to register addr of port 0 or 1
++	void write( int port, int addr, int data );
++
++	// Sample memory from a VGM data block: kind 0 ADPCM-A (YM2610), 1 ADPCM-B / DELTA-T
++	// (YM2608, YM2610, Y8950); size bytes of data at start in a memory of total bytes
++	void write_rom( int kind, long total, long start, unsigned char const* data, long size );
++
++	// Voices: FM channels, SSG channels, ADPCM channels, as the chip has them
++	enum { max_voices = 18 };
++	int voice_count() const { return voice_count_; }
++	const char* voice_name( int i ) const;
++	void mute_voices( int mask );            // bit n: voice n
++	int level( int voice );                   // 0 to 32767: peak since the last call
++
++	// Run and add pair_count stereo samples into out
++	typedef short sample_t;
++	enum { out_chan_count = 2 };
++	void run( int pair_count, sample_t* out );
++
++private:
++	struct impl;
++	impl* p;
++	int type_;
++	int voice_count_;
++};
++
++#endif

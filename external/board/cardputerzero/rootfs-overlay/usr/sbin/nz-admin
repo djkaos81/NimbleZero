@@ -10,18 +10,39 @@
 #   nz-admin status                      all settings, one "key=value" per line
 #   nz-admin set brightness 5..100       screen brightness (per cent), kept across boots
 #   nz-admin set screen-off 0|15..3600   launcher: seconds of idle before the screen goes dark
-#   nz-admin set volume 0..100           speaker volume (per cent), kept across boots
-#   nz-admin apply-volume                (boot) restore the saved volume
+#   nz-admin set volume 0..100           system volume (per cent), kept across boots; see set_volume
+#   nz-admin apply-volume                (boot, after a sound service started) put the saved volume in effect
+#   nz-admin get-volume                  the system volume in effect (per cent)
+#   nz-admin volume up|down|mute         one step of 10 / mute and back
 #   nz-admin set launcher native|m5      which launcher starts at boot
 #   nz-admin set bootlog on|off          boot log on the boot partition (nz-logs/)
 #   nz-admin set wifi-country XX         regulatory domain (two letters), 00 = world default
 #   nz-admin set timezone Region/City    time zone (from /usr/share/zoneinfo)
+#   nz-admin set video-memory 32|64|128  memory reserved for video (MB); in effect after a restart
+#   nz-admin set east-asian-text ja|zh-hans|zh-hant|ko   which form of the Chinese, Japanese and
+#                                        Korean characters the screens draw (nzui.h reads the file)
 #   nz-admin ssh on|off|status           SSH server now and at boot
+#   nz-admin sftp on|off|status          file transfer (SFTP) through the SSH server; default on
+#   nz-admin bluetooth on|off|status     Bluetooth radio and service (package nz-bluez); default on
+#   nz-admin bluetooth devices|scan [S]|pair|connect|disconnect|remove ADDRESS   devices
+#                                        (devices: ADDRESS, paired, connected, name, kind:
+#                                        audio, input or other)
+#   nz-admin screenshot                  the screen as a PNG on standard output, read from
+#                                        the panel's DRM device (needs root; apps that draw
+#                                        through DRM leave /dev/fb0 behind)
+#   nz-admin audio outputs               sound outputs: SINK, in use (yes/no), name
+#   nz-admin audio output SINK           play through SINK; what is playing moves to it
 #   nz-admin ntp on|off|status|sync      clock from the network
-#   nz-admin set-password                set or change the password of "zero" (asks on the terminal)
+#   nz-admin set-password [--stdin]      set or change the password of "zero" (asks on the
+#                                        terminal; --stdin: current password, if there is one,
+#                                        then the new one, one per line; exit 1 wrong current,
+#                                        3 empty, 4 shorter than 6 characters)
+#   nz-admin has-password                exit 0 if "zero" has a password
 #   nz-admin wifi                        Wi-Fi setup
-#   nz-admin store refresh|install NAME|remove NAME
-#   nz-admin erase-data                  erase the data partition at the next start (asks first)
+#   nz-admin wifi on|off|status          switch Wi-Fi (off keeps the saved network)
+#   nz-admin store refresh|upgrade|install NAME|remove NAME
+#   nz-admin erase-data [--yes]          erase the data partition at the next start (asks first,
+#                                        unless --yes: the screen asked already)
 #   nz-admin poweroff | reboot
 N=/data/etc/nz
 PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
@@ -44,16 +65,67 @@ vol_ctl() {    # the first playback volume control of the sound card, preferring
 	done
 	return 1
 }
-set_volume() { c=$(vol_ctl) || return 1; if [ "$1" = 0 ]; then amixer -q sset "$c" 0% mute 2>/dev/null || amixer -q sset "$c" 0%; else amixer -q sset "$c" "$1%" unmute 2>/dev/null || amixer -q sset "$c" "$1%"; fi; }
+# One volume for the whole system (owner decision 2026-11-22).
+#   - With a sound service (PipeWire or PulseAudio) the system volume is the service's
+#     output volume: the scale made for hearing that pactl and every standard tool use,
+#     and what Options, the command nz-volume and apps all change.
+#   - The sound chip's own mixer is set to one fixed level and then left alone:
+#     CHIP per cent of its raw range (80: "a good spot" on the device; its 100 was
+#     reported as very loud).  That level is what "100 %" of the system volume means.
+#   - Without a sound service the chip's mixer is the only control: the system volume is
+#     then mapped below that fixed level with amixer's hearing-shaped scale (-M).
+CHIP=80
+VOL_DEFAULT=70
+service_up() { command -v pactl >/dev/null 2>&1 && pactl info >/dev/null 2>&1; }
+# the outputs of the sound service: SINK<TAB>in use<TAB>name.  The built-in sound chip is
+# "Speaker"; a Bluetooth or USB device keeps its own name.
+audio_outputs() {
+	d=$(pactl get-default-sink 2>/dev/null)
+	pactl list sinks 2>/dev/null | awk -F': ' -v d="$d" '
+		function out() { if (n == "") return
+			if (n !~ /^bluez_output\./ && bus != "usb") desc = "Speaker"
+			printf "%s\t%s\t%s\n", n, (n == d ? "yes" : "no"), desc; n = ""; desc = ""; bus = "" }
+		/^Sink #/ { out() }
+		/^[ \t]*Name: / { n = $2 }
+		/^[ \t]*Description: / { desc = $2 }
+		/device\.bus = / { bus = $0; sub(/.*= "/, "", bus); sub(/".*/, "", bus) }
+		END { out() }'
+}
+chip_level() { c=$(vol_ctl) || return 1; amixer -q sset "$c" "$CHIP%" unmute 2>/dev/null || amixer -q sset "$c" "$CHIP%"; }
+set_volume() {   # $1 = 0..100
+	chip_level; chip=$?
+	if service_up; then
+		pactl set-sink-volume @DEFAULT_SINK@ "$1%" || return 1
+		[ "$1" = 0 ] && pactl set-sink-mute @DEFAULT_SINK@ 1 || pactl set-sink-mute @DEFAULT_SINK@ 0
+		return 0
+	fi
+	[ $chip = 0 ] || return 1
+	c=$(vol_ctl); top=$(amixer -M sget "$c" 2>/dev/null | sed -n 's/.*\[\([0-9]*\)%\].*/\1/p' | head -n1)
+	if [ "$1" = 0 ]; then amixer -q -M sset "$c" 0% mute 2>/dev/null || amixer -q -M sset "$c" 0%
+	else amixer -q -M sset "$c" "$(( $1 * ${top:-100} / 100 ))%" unmute 2>/dev/null || amixer -q -M sset "$c" "$(( $1 * ${top:-100} / 100 ))%"; fi
+}
+live_volume() {  # what is in effect now
+	if service_up; then
+		pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null | grep -q yes && { echo 0; return; }
+		v=$(pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | sed -n 's/.* \([0-9][0-9]*\)%.*/\1/p' | head -n1)
+		[ -n "$v" ] && { [ "$v" -gt 100 ] && v=100; echo "$v"; return; }
+	fi
+	get volume $VOL_DEFAULT
+}
 
 set_hash() {   # replace the hash of "zero" in the password file (atomic, on the data partition)
 	f=$(readlink -f /etc/shadow); [ -f "$f" ] || die "no password file"
 	awk -F: -v OFS=: -v h="$1" -v d="$(( $(date +%s) / 86400 ))" '$1=="zero"{$2=h; $3=d} {print}' "$f" > "$f.new" &&
 		chmod 600 "$f.new" && mv "$f.new" "$f" && sync
 }
-ask_secret() { printf '%s' "$1" >&2; stty -echo 2>/dev/null; IFS= read -r REPLY || REPLY=; stty echo 2>/dev/null; echo >&2; }
+ask_secret() {
+	if [ "$STDIN" = 1 ]; then IFS= read -r REPLY || REPLY=; return; fi
+	printf '%s' "$1" >&2; stty -echo 2>/dev/null; IFS= read -r REPLY || REPLY=; stty echo 2>/dev/null; echo >&2
+}
 set_password() {
-	if has_password && [ "$1" != --first ]; then
+	# the current password is asked whenever there is one: --first only means "the first
+	# start's screen", it never lets anyone replace a password without knowing it
+	if has_password; then
 		old=$(hash_of); salt=$(echo "$old" | cut -d'$' -f3)
 		ask_secret "Current password: "
 		[ "$(printf '%s' "$REPLY" | mkpasswd -m sha512 -S "$salt" -P 0 2>/dev/null)" = "$old" ] || { echo "Wrong password." >&2; return 1; }
@@ -61,7 +133,8 @@ set_password() {
 	while :; do
 		ask_secret "New password for user zero (empty = cancel): "; p1=$REPLY
 		[ -n "$p1" ] || return 3
-		[ ${#p1} -ge 6 ] || { echo "Use at least 6 characters." >&2; continue; }
+		[ ${#p1} -ge 6 ] || { echo "Use at least 6 characters." >&2; [ "$STDIN" = 1 ] && return 4; continue; }
+		[ "$STDIN" = 1 ] && break                       # the screen asked twice already
 		ask_secret "Type it again: "
 		[ "$REPLY" = "$p1" ] && break
 		echo "The two entries differ." >&2
@@ -75,14 +148,26 @@ case "$1" in
 status)
 	echo "brightness=$(get brightness "$(cat /sys/class/backlight/*/brightness 2>/dev/null | head -n1)")"
 	echo "screen-off=$(get screen-off 120)"
-	v=$(get volume ""); echo "volume=${v:+$v%}"
+	echo "volume=$(live_volume)%"
+	# (pactl only when the sound service's socket is there: without it pactl is slow to give up)
+	o=; [ -S /var/run/pulse/native ] && o=$(audio_outputs 2>/dev/null | awk -F'\t' '$2 == "yes" { print $3; exit }')
+	echo "output=$o"
 	# no explicit choice: the M5 launcher takes over once it is installed (as its package intends)
 	[ -x /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch ] && dl=m5 || dl=native
 	echo "launcher=$(get launcher $dl)"
 	echo "bootlog=$(get bootlog on)"
 	echo "wifi-country=$(get wifi-country 00)"
+	echo "wifi=$(get wifi on)"
+	# the saved network (its file is root's: it holds the passphrase) and the one in use
+	echo "wifi-saved=$(sed -n 's/^[[:space:]]*ssid="\(.*\)"[[:space:]]*$/\1/p' /data/etc/wpa_supplicant.conf 2>/dev/null | head -n 1)"
+	echo "wifi-ssid=$(iw dev wlan0 link 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p' | head -n 1)"
 	tz=$(readlink /data/etc/localtime 2>/dev/null); echo "timezone=${tz#/usr/share/zoneinfo/}"
+	echo "video-memory=$(get video-memory "$(nz-bootcfg default)")"
+	vm=$(nz-bootcfg active) && echo "video-memory-active=$vm"
+	echo "east-asian-text=$(get east-asian-text ja)"
 	echo "ssh=$(get ssh on)"; ssh_running && echo "ssh-running=yes" || echo "ssh-running=no"
+	echo "sftp=$(get sftp on)"
+	echo "bluetooth=$(get bluetooth on)"; [ -x /usr/libexec/bluetooth/bluetoothd ] && echo "bluetooth-service=yes" || echo "bluetooth-service=no"
 	echo "ntp=$(get ntp on)"
 	has_password && echo "password=set" || echo "password=none"
 	[ -x /usr/share/APPLaunch/bin/M5CardputerZero-APPLaunch ] && echo "m5-launcher=installed" || echo "m5-launcher=absent"
@@ -106,8 +191,8 @@ set)
 	volume)
 		case "$3" in ''|*[!0-9]*) die "volume: a number from 0 to 100" ;; esac
 		[ "$3" -le 100 ] || die "volume: a number from 0 to 100"
-		set_volume "$3" || { echo "nz-admin: no playback volume control found" >&2; exit 5; }
-		put volume "$3" ;;
+		put volume "$3"
+		set_volume "$3" || { echo "nz-admin: no playback volume control found" >&2; exit 5; } ;;
 	launcher) case "$3" in native|m5) put launcher "$3" ;; *) die "launcher: native or m5" ;; esac ;;
 	bootlog) case "$3" in on|off) put bootlog "$3" ;; *) die "bootlog: on or off" ;; esac ;;
 	wifi-country)
@@ -117,12 +202,58 @@ set)
 		if [ -f $c ]; then
 			sed -i '/^country=/d' $c; [ "$3" = 00 ] || sed -i "1i country=$3" $c
 		fi ;;
+	video-memory)
+		# 16 is not offered: the firmware then wants a cut-down start file that is not on the card
+		case "$3" in 32|64|128) ;; *) die "video-memory: 32, 64 or 128 (MB)" ;; esac
+		old=$(get video-memory "")
+		put video-memory "$3"
+		nz-bootcfg apply || { if [ -n "$old" ]; then put video-memory "$old"; else rm -f "$N/video-memory"; fi; die "cannot write the start settings; nothing changed"; }
+		echo "Video memory: $3 MB from the next restart." ;;
+	east-asian-text)
+		case "$3" in ja|zh-hans|zh-hant|ko) put east-asian-text "$3"; chmod 0644 "$N/east-asian-text" ;;
+		*) die "east-asian-text: ja, zh-hans, zh-hant or ko" ;; esac ;;
 	timezone)
 		case "$3" in *..*|/*|*[!A-Za-z0-9_+/-]*|'') die "timezone: a name such as Europe/Berlin or Etc/UTC" ;; esac
 		[ -f "/usr/share/zoneinfo/$3" ] || die "timezone: unknown zone $3"
 		ln -snf "/usr/share/zoneinfo/$3" /data/etc/localtime ;;
 	*) die "unknown setting '$2'" ;;
 	esac ;;
+bluetooth)
+	. /usr/lib/nz/bluetooth.sh
+	case "$2" in
+	on) put bluetooth on; chmod 0644 "$N/bluetooth"
+		bt_service || { echo "The Bluetooth service is not installed (Store > Dependencies > BlueZ)." >&2; exit 4; }
+		bt_rfkill 0; bt_tune; /etc/init.d/S40bluetoothd restart >/dev/null 2>&1 || true ;;
+	off) put bluetooth off; chmod 0644 "$N/bluetooth"
+		[ -x /etc/init.d/S40bluetoothd ] && /etc/init.d/S40bluetoothd stop >/dev/null 2>&1; bt_rfkill 1 ;;
+	status) get bluetooth on ;;
+	devices) bt_devices ;;
+	scan) bt_scan "${3:-12}" ;;
+	pair) bt_pair "${3:-}" ;;
+	connect|disconnect|remove)
+		bt_mac "${3:-}" || die "bluetooth $2: a device address (AA:BB:CC:DD:EE:FF)"
+		[ "$2" = connect ] && bt_tune
+		out=$($BT_CTL "$2" "$3" 2>&1); echo "$out" | grep -v '^\[' | tail -n 1
+		echo "$out" | grep -qi 'successful\|has been removed' || exit 1 ;;
+	*) die "bluetooth: on, off, status, devices, scan [SECONDS], pair|connect|disconnect|remove ADDRESS" ;; esac ;;
+screenshot)
+	[ $# = 1 ] || die "screenshot: no arguments (the PNG goes to standard output)"
+	exec /usr/bin/nz-screenshot --stdout ;;
+audio)
+	case "$2" in
+	outputs) service_up || die "audio: no sound service is running"; audio_outputs ;;
+	output)
+		service_up || die "audio: no sound service is running"
+		audio_outputs | cut -f1 | grep -qxF "${3:-}" || die "audio output: one of the sinks of nz-admin audio outputs"
+		pactl set-default-sink "$3" || exit 1
+		pactl list short sink-inputs 2>/dev/null | cut -f1 | while read -r i; do pactl move-sink-input "$i" "$3" 2>/dev/null; done ;;
+	*) die "audio: outputs, or output SINK" ;;
+	esac ;;
+sftp)
+	case "$2" in
+	on|off) put sftp "$2"; chmod 0644 "$N/sftp" ;;   # read by /usr/libexec/sftp-server as zero
+	status) get sftp on ;;
+	*) die "sftp: on, off or status" ;; esac ;;
 ssh)
 	case "$2" in
 	on) put ssh on; has_password || { echo "SSH needs a password for user zero first (Options > Password)." >&2; exit 4; }; /etc/init.d/S50dropbear restart >/dev/null ;;
@@ -141,24 +272,53 @@ ntp)
 		hwclock -w -u 2>/dev/null; : > /run/nz/ntp-done; date ;;
 	*) die "ntp: on, off, status or sync" ;;
 	esac ;;
-apply-volume) v=$(get volume ""); [ -n "$v" ] && set_volume "$v" ;;
-set-password) set_password "$2" ;;
-wifi) exec nz-wifi ;;
+apply-volume) set_volume "$(get volume $VOL_DEFAULT)" ;;
+get-volume) live_volume ;;
+volume)          # nz-admin volume up|down|mute  (steps of 10; mute toggles)
+	v=$(live_volume)
+	case "$2" in
+	up) v=$(( (v / 10 + 1) * 10 )); [ $v -gt 100 ] && v=100 ;;
+	down) v=$(( (v + 9) / 10 * 10 - 10 )); [ $v -lt 0 ] && v=0 ;;
+	mute) if [ "$v" = 0 ]; then v=$(get volume-before-mute $VOL_DEFAULT); else put volume-before-mute "$v"; v=0; fi ;;
+	*) die "volume: up, down or mute" ;;
+	esac
+	put volume "$v"; set_volume "$v"; echo "$v" ;;
+set-password) STDIN=0; [ "$2" = --stdin ] && STDIN=1; set_password "$2" ;;
+has-password) has_password ;;
+wifi)
+	case "${2:-}" in
+	'') exec nz-wifi ;;
+	on|off) put wifi "$2"; chmod 0644 "$N/wifi"; /etc/init.d/S45nz-net "wifi-$2" ;;
+	status) get wifi on ;;
+	*) die "wifi: on, off or status (nothing: the Wi-Fi setup)" ;;
+	esac ;;
 store)
 	case "$2" in
-	refresh) exec nz-store-backend refresh ;;
+	refresh|upgrade) exec nz-store-backend "$2" ;;
 	install|remove)
 		case "$3" in ''|*[!a-z0-9+.-]*) die "store: bad package name" ;; esac
 		exec nz-store-backend "$2" "$3" ;;
-	*) die "store: refresh, install NAME or remove NAME" ;;
+	*) die "store: refresh, upgrade, install NAME or remove NAME" ;;
 	esac ;;
 erase-data)
-	echo "This erases ALL settings, passwords, Wi-Fi networks and files in /home at the next start."
-	printf 'Type ERASE to confirm: '; IFS= read -r a
-	[ "$a" = ERASE ] || { echo "Nothing was changed."; exit 3; }
+	if [ "$2" != --yes ]; then
+		echo "This erases ALL settings, passwords, Wi-Fi networks and files in /home at the next start."
+		printf 'Type ERASE to confirm: '; IFS= read -r a
+		[ "$a" = ERASE ] || { echo "Nothing was changed."; exit 3; }
+	fi
 	mount -o remount,rw /boot && : > /boot/nz-reset-data && sync && mount -o remount,ro /boot || die "cannot write the marker on the boot partition"
 	echo "Marked. Restarting..."; sleep 2; reboot ;;
+system)          # nz-admin system status | check | update | install FILE | restart | cancel
+	case "$2" in
+	status|check|restart|cancel) exec nz-sysupdate "$2" ;;
+	update) exec nz-sysupdate download ;;
+	install)
+		case "$3" in /*) ;; *) die "system install: full path of the update file" ;; esac
+		case "$3" in *[!A-Za-z0-9/._~+-]*|*..*) die "system install: bad file name" ;; esac
+		exec nz-sysupdate install "$3" ;;
+	*) die "system: status, check, update, install FILE, restart or cancel" ;;
+	esac ;;
 poweroff) exec nz-poweroff ;;
 reboot) sync; exec reboot ;;
-*) sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '4,/^N=/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
 esac

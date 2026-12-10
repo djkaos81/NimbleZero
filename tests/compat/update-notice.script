@@ -1,0 +1,30 @@
+# After a system update the launcher says when installed packages have updates.
+# Fixture disk: make-fixtures-upgrade.sh (its version-1 packages, lists with version 2).
+first start: the check only records the system version :: sleep 3; cat /home/zero/.local/state/nz/system-serial && [ "$(cat /home/zero/.local/state/nz/system-serial)" = "$(sed -n 's/^SERIAL=//p' /etc/nz-release)" ] && [ ! -e /tmp/nz-update-notice ]
+old packages installed; lists from the disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && dpkg -i /mnt/old/*.deb > /dev/null && dpkg-query -W 'nz-up-*' | wc -l
+N0 the same version again: no check, no notice :: killall nz-launcher; sleep 2; pkill -f 'getty -L tty1'; sleep 8; pidof nz-launcher && [ ! -e /tmp/nz-update-notice ]
+N1 a new system version (as after an update): the launcher finds five updates :: echo 1 > /home/zero/.local/state/nz/system-serial; killall nz-launcher; sleep 2; pkill -f 'getty -L tty1'; i=0; while [ $i -lt 120 ] && [ ! -e /tmp/nz-update-notice ]; do sleep 2; i=$((i+1)); done; cat /tmp/nz-update-notice; [ "$(cat /tmp/nz-update-notice)" = 5 ] && [ "$(cat /home/zero/.local/state/nz/system-serial)" = "$(sed -n 's/^SERIAL=//p' /etc/nz-release)" ]
+@sleep 5
+@shot notice-1-launcher
+N2 the footer says so :: pidof nz-launcher
+@key shift
+@key x
+@sleep 2
+@shot notice-2-after-key
+N3 the notice stays after other keys (until the Store is opened) :: [ -e /tmp/nz-update-notice ]
+# the Store is the 7th entry
+@key shift
+@key z z z
+@key x x x x x x
+@key ret
+@sleep 30
+@shot notice-3-store
+N4 opening the Store removes the notice; the Store offers the updates :: [ ! -e /tmp/nz-update-notice ] && tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Store'
+@key shift
+@key esc
+@sleep 3
+@key shift
+@key esc
+@sleep 3
+@shot notice-4-back
+N5 next start: nothing again :: killall nz-launcher; sleep 2; pkill -f 'getty -L tty1'; sleep 10; pidof nz-launcher && [ ! -e /tmp/nz-update-notice ]

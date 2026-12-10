@@ -1,0 +1,333 @@
+0freedoom	0.1.7	missing	libsdl2-net-2.0-0 (>= 2.0.1)
+106-zero	1.0.1-m5stack1	ok	
+2048	0.1.0-m5stack1	ok	
+ace-high-holdem	0.5.4-rev1	ok	
+acidzero	0.2.0	ok	
+advancepaintercz	1.0.0	ok	
+advancewebui	1.1.0	ok	
+ai-wars	1.0.0-rev3	ok	
+airfiles	0.4.0	ok	
+airkeys-zero	0.2.2	missing	systemd
+airsim-cardputer	0.3.13-1	ok	
+amiibo-sim	0.2.1	ok	
+aprszero	0.1.0-1	ok	
+aptool	1.1.3-1	missing	network-manager
+aria2-remote	0.1.0-rev2	ok	
+asciicam	0.4.0	ok	
+auracam	0.3.1	ok	
+avalanche-forecast	0.1.2-rev1	ok	
+battleship	1.2.1-1	missing	libsystemd0
+beamhound	0.2.2	ok	
+bitaxezero	0.1.0-1	ok	
+bitmap16dx	0.9.1-1	ok	
+blacklight	0.6.0-2	missing	systemd
+brucecardputerzero	0.2.0-bruce1	ok	
+bunny-hop	1.0.0-1	ok	
+camillia	6.16.1	ok	
+card-hy2	0.0.4	missing	systemd
+card-pi	0.0.6	missing	python3-pyte, librime1t64, rime-prelude, rime-essay, rime-data-pinyin-simp, rime-data-luna-pinyin, rime-data-double-pinyin
+cardbili	0.3.0	ok	
+cardenza-zero	0.2.3	ok	
+cardflash	0.1.4-1	missing	python3-libtorrent, wimtools
+cardmesh	0.3.9	ok	
+cardputer-mdx	0.2.5-1	ok	
+cardputer-pinyin	0.1.1	missing	applaunch, librime1t64, librime-data, rime-data-luna-pinyin
+cardputer-player	0.1.0	ok	
+cardputer-remote	0.2-6	ok	
+cardputer-uart	0.2.9	ok	
+cardputer-zero-geiger	0.2.1-1	ok	
+cardputer-zero-iptv	0.3.7-m5stack1	ok	
+cardputer-zero-pixel-flight	0.1.0	ok	
+cardputer-zero-radio	1.0.13-1	ok	
+cardputeradv	0.1.5-m5stack2	ok	
+cardputersdr	0.1.3	missing	libairspy0
+cardputerzero-astro-box	1.0.1	ok	
+cardputerzero-pwnagotchi	0.1.2-m5stack1	missing	bettercap
+cardputerzero-superduper	1.1.0-10	ok	
+cardputerzero-xiaozhi	0.2.7-m5stack1	missing	python3-cairosvg
+cardrouter	0.1.0	missing	network-manager
+cardshot	0.1.0	ok	
+cardstar	0.2.1	ok	
+cardterm	1.5.0	ok	
+cardtube	0.4.5-rev1	ok	
+chainled	1.0.0-3	missing	libsystemd0
+chameleonzero	0.5.2	ok	
+chess-academy	1.0.0-1	ok	
+civ-zero	2.0.1	ok	
+clawputer	0.7.0	ok	
+codex-cardputer	1:0.0.5~beta1	ok	
+coinflip	1.0.0-rev1	ok	
+colibri	1.1.11-m5stack1	ok	
+controller	0.1.0-1	ok	
+cp0-amadeus	0.2.0-1	ok	
+cp0-audio	0.4.6	ok	
+cp0-ir-master	1.0.0	missing	luajit
+cp0-ir-remote	1.1.2	missing	luajit
+cp0-ngspice	0.2.0-1	missing	libngspice0
+cp0-screen-cast	0.3.0	ok	
+cp0-services	0.2.3	missing	systemd
+cp0-voicefx	0.6.3	missing	libsox-fmt-alsa
+cp0-wallpaper	0.1.2	ok	
+cp64	1.0.0-1	ok	
+cpz-soulseek	0.1.2	ok	
+craps	1.0.1	ok	
+crazero-golf	1.4.1	ok	
+crockogoldslots	1.0.10-1	ok	
+cwdecoder	0.1.2-1	ok	
+cwtrainerzero	0.3.0-1	ok	
+cybercam	0.8.1	missing	libavcodec61 (>= 8:7.1.5), libavformat61 (>= 8:7.1.5), libavutil59 (>= 8:7.1.5)
+cybervaras-recon	1.3.8	ok	
+cz-atext	1.0	missing	zbar-tools
+cz-battery-saver	1.1.1	missing	systemd
+cz-bitputer	0.1.0-1	ok	
+cz-calcputer	0.3.0-1	ok	
+cz-desk-mode	1.0.1	missing	systemd, labwc
+cz-discputer	0.2.1-1	missing	exfatprogs
+cz-ohmputer	0.1.0-1	ok	
+cz-peers	1.2.1	ok	
+cz-tv	1.4	missing	vlc
+cz-usbkbd	0.1.0	ok	
+cz-wasdf	0.2.2-1	ok	
+czcam	1.4.0	ok	
+czmail	0.4.1	ok	
+czpdf	0.1.2	missing	python3-pymupdf
+czproxy	0.3.1	ok	
+czwall	0.2.2-rev1	ok	
+czweather	1.2.1	ok	
+czx	0.9.2	ok	
+dalicam	0.1.1-rev1	ok	
+daw-zero	0.6.2-m5stack1	ok	
+displaymod	3.3.17	ok	
+doodycalls	2.0.11	ok	
+doom-zero-dev0	0.0.3~dev0	missing	libxtst6, libxfont2, libgl1, libpixman-1-0
+dronage-zero	3.5.1-1	ok	
+dualradio	1.4.2	missing	network-manager
+dweebs-pets	2.1.0-1	ok	
+dx-zero	0.4.1-m5stack1	ok	
+edgecam	1.0.0	ok	
+esp32c5-spectrum	0.1.0	ok	
+ethernet-tester	1.0.0-rev1	ok	
+filmbox	1.0.1	missing	libturbojpeg0, libegl1, libgles2
+five	1.2.1-4	missing	python3-aiortc
+fixit	0.1.0	missing	systemd
+flagpi	0.2-2	ok	
+flashcardzero	0.2.1-1	ok	
+flight-club	0.42.3	ok	
+flightzero	0.2.0	ok	
+flint	0.0.71	ok	
+flipper-one-remote	0.1.0	ok	
+fontpreview	0.4.7-1	ok	
+fpv-checklist	0.2.2-rev1	ok	
+frame	0.3.0-1	ok	
+frotz-zero	0.8.1-1	missing	libxml2
+fxcam	1.0.2-m5stack1	ok	
+geminilive	0.1.0-1	ok	
+ghost-hunter	2.1.0	ok	
+glitchcam	1.0.0	ok	
+godbox	0.3.3	ok	
+grok-bots	0.3.0-1	ok	
+hamexamcanzero	1.0.0-1	ok	
+hamlog	0.1.1	ok	
+hass-zero	1.0.2	ok	
+herdr-zero	0.2.0-rev1	missing	librime1t64, libopencc-data, systemd (>= 240)
+hermes-gadget	0.1.5	ok	
+httpaudit	0.4.1	ok	
+humbug	1.0.0-rev1	ok	
+icomzero	0.18.0	ok	
+igateaprs	0.1.0	missing	direwolf
+ipdoit-for-cardputer-zero	0.3.1	missing	ufw
+jiggler	0.1.0-m5stack1	ok	
+kali-cyberdeck-installer	0.1.13-1	missing	xz-utils, e2fsprogs, initramfs-tools
+kandao-focus	0.1.0-m5stack1	ok	
+kanstl	0.1.0	ok	
+kesha-llm	1.4.0	ok	
+key-dash	0.4.2-rev1	ok	
+keychain-camera	0.1.0-rev1	missing	libcamera0.7
+kimi-remote	1.1.0-1	missing	libpinyin15 (>= 2.8)
+klipper-deck-zero	0.1.0-rev1	ok	
+kvxputerzero	0.1.0-rev13	missing	mtools
+lan-proxy	0.1.3	missing	applaunch, redsocks, systemd
+landevil	0.3.2	ok	
+language-trip	0.2.1-1	ok	
+launcherespflasher	1.0.0-m5stack1	ok	
+ld2450-radar	1.0.0	ok	
+lemmyzero	0.7.0-rev1	ok	
+lofibox-cardputer-zero	0.3.9-1	ok	
+loki	1.0.0	missing	smbclient
+lokictl	0.1.3-1	missing	iperf3 (>= 3.17), libnm0 (>= 1.22.0)
+lokicz	0.44	ok	
+lookout	0.1.0	ok	
+lora-tunnel	1.2.0	ok	
+loradecoder	0.2.1	ok	
+m-pocket	0.3.0~beta1	ok	
+magscan	1.0.2	ok	
+matrixzero	1.0	missing	python3-aiohttp-socks, python3-unpaddedbase64, python3-atomicwrites, python3-peewee
+meshcore-zero	1.0.2	ok	
+meshtandem	1.7.17	missing	liborcania2.3, libulfius2.7t64
+meshterm	1.0.4-1	ok	
+meshzero	0.3.0	missing	libsystemd0, liborcania2.3, libulfius2.7t64
+mimo-talk	0.2.2	ok	
+mod-player	0.2.2-rev1	ok	
+monster-cyberspace	3.3.0	ok	
+mountable	0.1.1	missing	systemd
+mouse-jiggler	0.2.7	ok	
+muser	1.0.0	ok	
+musictagger	0.2.1	ok	
+netbridge	0.1.0-2	missing	network-manager
+nethack-cz	1.4.1	missing	nethack-console
+netshares	1.1.0-1	missing	libsmb2-6, libssh-4
+nettest	0.4.1-rev1	ok	
+nettoolkit	0.4.70	ok	
+nfcqsl	0.2.0	ok	
+nook-cardputerzero	0.1.10	ok	
+ns-con	0.2.6	ok	
+ntfyzero	0.1.0-rev1	ok	
+octet	6.7.1	ok	
+okou	0.3.0	ok	
+opencartazero	1.1.1	ok	
+optic-bench	0.1.3	ok	
+optic-cardputerzero	2.1.17	ok	
+paper-tilt	0.1.0	ok	
+pfadfinder	0.1.1	missing	gpsd, python3-pycryptodome, python3-pubsub
+phimtho	0.1.7-rev1	ok	
+piano-zero	0.4.0-m5stack1	ok	
+pixelaces	0.3.0	ok	
+plai	3.0.1-1	ok	
+planes-overhead	0.1.1	ok	
+pocket-dice	1.0.0	ok	
+pocket-lorascan	1.1.1	ok	
+pocket-notes	1.0.0	ok	
+pocket-sattrack	1.0.3	ok	
+pocket-sysmon	1.1.5	ok	
+pocket-trail	1.0.4	ok	
+pocket-walkie	0.2.0-1	missing	nodejs (>= 20)
+pocket-zero-tools	0.2.1-1	ok	
+pocketalert-cardputer	1.0.2-1	ok	
+pocketfish	0.6.1	ok	
+pocketshelf	1.0.1-rev1	missing	fonts-noto-cjk-extra
+pwr	0.2.0-rev1	ok	
+qigua	0.7.0	ok	
+qso-zero	0.2.11	missing	libhamlib-utils
+quartermaster	1.4.23	missing	network-manager, firmware-realtek, firmware-mediatek, firmware-atheros
+r86	2026.11.18+gita807f0	ok	
+rad-pomo	1.0.0	ok	
+radiofieldkitzero	0.1.0-1	ok	
+radioswiss	0.1.0	missing	direwolf
+rakazo	0.4.0-m5stack1	ok	
+raspyjack	0.1.6-raspyjack1	missing	python3-dev, python3-usb, python3-pyte, python3-bluez, fonts-font-awesome, ncat, hostapd, caddy
+refract-pocket	6.5	ok	
+retro-zero	0.1.0-5	missing	libegl1, libgles2
+rf-heatmap	0.3.10-1	ok	
+rfid	1.0.6	ok	
+rtl-sdr-receiver	0.1.5	ok	
+rubiks2x2x2-autosolver	0.2.1-rev1	ok	
+rush-hour	1.0.0-1	ok	
+scheff-echolink	4.1.0	ok	
+scheff-zello	5.0.0	ok	
+seesay	1.0.0-rev1	missing	espeak-ng
+sentryzero	0.7.0	missing	python3-numpy (>= 1:2.0), python3-av
+slipstream-zero	0.1.10	missing	nodejs (>= 18), brightnessctl, gcc, libc6-dev
+snitchzero	0.1.0-1	ok	
+sondechase	0.9.0-rev1	missing	gzip
+sonic-r-zero	1.0.0-6	missing	libegl1, libgbm1, libgl1
+sparrow	1.2.0-rev1	ok	
+square-sdr	0.3.1	ok	
+sstvpostcardzero	0.1.8-1	ok	
+stickzero	0.2.0	ok	
+strawberry-video-player	2.7.15	missing	vlc-bin, vlc-plugin-base
+streamplayer	0.1.0-m5stack21	ok	
+subghz	0.2.0-rev1	missing	raspi-utils-core
+sudokuzero	1.0.0	ok	
+tablo-zero	0.1.1	ok	
+tailputerzero	1.0.0-rev1	ok	
+tailzero	0.2.0-1	ok	
+talktome	0.4.0	missing	libwayland-client0
+taskzero	1.0.0-1	ok	
+teevee	1.7.3	ok	
+telega	0.3.0-1	ok	
+tic80-c0	1.3.1-rev1	ok	
+tinyhermes	0.1.0-1	ok	
+transcribezero	0.2.0-1	missing	rsync (>= 3)
+tunerzero	0.1.1-1	ok	
+tyrell-video	0.1.7-1	missing	gstreamer1.0-plugins-base (>= 1.26), gstreamer1.0-plugins-good (>= 1.26), gstreamer1.0-plugins-bad (>= 1.26), gstreamer1.0-libav (>= 1.26), gstreamer1.0-x (>= 1.26), systemd (>= 253), init-system-helpers (>= 1.56)
+ugly-games	0.2.6	ok	
+ultimate-flasher-cardputerzero	0.3.0	ok	
+ultimate-remote	1.3	ok	
+updoit-for-cardputer-zero	0.3.2	missing	apt, aria2
+urc	2.4.0	ok	
+vegas-poker	0.1.1	ok	
+vibeoffice	2026.11.09+git718d37	missing	cage, libwebkit2gtk-4.1-0
+voice-input	0.2.1	missing	applaunch
+wallpaper	0.4.1	ok	
+wanwu-desktop	1.0.1	missing	grim
+wanwu-usbscreen	1.0.1	missing	grim, cage, wlr-randr, foot, network-manager
+wanwu-wireless	1.1.0	missing	network-manager
+wasteland	0.1.1	ok	
+watchdogsgo-cardputerzero	0.1.1-2	missing	python3-nacl, python3-rpi-lgpio, python3-lgpio, network-manager
+wifi-manager	0.1.1-m5stack1	ok	
+wifi-tools	0.2.0-rev1	ok	
+wirezero	0.4.1-1	ok	
+worldradioapp	1.1.1-rev1	ok	
+wx-radar	0.1.3	ok	
+xiang	1.0.3-1	missing	python3-aiortc, nodejs (>= 18)
+xianjian1-zero	1.0	ok	
+z-pet	1.0.2-1	ok	
+zero-browser	1:0.1-2	missing	fontconfig, labwc, libbrotli1 (>= 0.6.0), libcups2 (>= 1.4.0), libegl1, libgbm1 (>= 8.1~0), libgl1, libgssapi-krb5-2 (>= 1.17), libgtk-3-0t64, libice6 (>= 1:1.0.0), libmtdev1 (>= 1.0.8), libsm6, libwayland-client0, libwayland-client0 (>= 1.20.0), libwayland-cursor0 (>= 1.8.1), libwayland-egl1 (>= 1.15.0), libwayland-server0 (>= 1.9.91), libwebp7, libx11-xcb1 (>= 2:1.8.4), libxcb-glx0, libxcb-icccm4 (>= 0.4.1), libxcb-image0 (>= 0.2.1), libxcb-keysyms1 (>= 0.4.0), libxcb-randr0 (>= 1.3), libxcb-render-util0, libxcb-render0, libxcb-shape0, libxcb-shm0 (>= 1.10), libxcb-sync1, libxcb-xfixes0, libxcb-xinerama0, libxcb-xinput0 (>= 1.15), libxcb-xkb1, libxcb1 (>= 1.8), libxcomposite1 (>= 1:0.4.5), libxkbcommon-x11-0 (>= 0.5.0), libxml2 (>= 2.7.4), libxrender1, libxslt1.1 (>= 1.1.25), netsurf-gtk, shared-mime-info, wlr-randr
+zero-cellular	1.0.0-1	ok	
+zero-imx	0.12.7	ok	
+zero-music	1.0.0-rev1	ok	
+zero-music163	0.1.1	missing	nodejs (>= 20)
+zero-net-mon	0.1.12	ok	
+zero-news	1.0.2	ok	
+zero-one	0.5.2	missing	nodejs (>= 18), systemd
+zero-print	0.1.9-rev1	ok	
+zero-ssh	0.1.1	missing	nodejs (>= 20), nodejs (<< 21), python3-pyte, systemd
+zero-stocks	1.0.2	ok	
+zero-type	1.0.0	ok	
+zero-usbimager	1.0.10-24.gtk	missing	libwayland-client0, libgtk-3-0t64, libudisks2-0, udisks2, polkitd, libpolkit-agent-1-0, labwc, wlr-randr
+zero-watt	0.2.0-rev1	ok	
+zero-weather	1.1.0	ok	
+zeroaicomposer	0.5.0-rev3	ok	
+zeroairfeeder	1.3.0	missing	gpgv, netbase, libjansson4, libprotobuf-c1, libbladerf2
+zeroamp	2.0.0	ok	
+zerocart	1.2.6-rev1	ok	
+zerocast	0.2.0-rev1	ok	
+zerochord	2.0.1	missing	timgm6mb-soundfont
+zerodaw	1.2.19-1	ok	
+zerodesk	0.1.9-1	ok	
+zerodesk-cp0	0.4.2-1	ok	
+zeroduino	0.0.1-1	ok	
+zerofin	1.1.0	ok	
+zerogallery	0.8.0-rev1	ok	
+zerogm	1.0.0-rev1	ok	
+zerogopro	0.2.0	missing	network-manager
+zerogotchi	0.4.28	missing	network-manager, raspi-utils-core
+zerogps	0.5.0-rev1	ok	
+zerohero	1.0.1	ok	
+zeroimmich	0.1.0	ok	
+zerojankenpon	0.1.0-rev1	ok	
+zerokiwix	1.0.3-rev1	missing	kiwix-tools, network-manager
+zeroled	0.1.1-1	ok	
+zeromount-cardputer	0.2.6-rev1	missing	mount, exfatprogs, xz-utils, bzip2
+zeropower	0.1.9-rev1	ok	
+zeroptimize	0.1.4-rev1	ok	
+zeroradio	1.2.0	ok	
+zeroremote	0.5.0-rev1	ok	
+zerosdr	0.5.10	missing	libfaad2 (>= 2.7)
+zerosend	1.0.0	ok	
+zerosky	1.0.0	ok	
+zerosstv	0.2.0	ok	
+zerostream-audio	1.0.4	missing	shairport-sync, gmediarender, gstreamer1.0-pulseaudio, avahi-daemon, libspa-0.2-bluetooth, dbus-bin
+zerosub	0.18.18-rev1	missing	raspi-utils-core
+zerotag	1.0.4-rev1	ok	
+zeroterrarium	0.1.1	ok	
+zerotier-cardputer	1.0.6-rev1	ok	
+zerotracker	0.1.0-rev1	ok	
+zerotrola	0.4.3-rev1	ok	
+zerotube	0.1.8-m5stack1	ok	
+zerotvbgone	0.1.0-rev1	ok	
+zerowave	1.0.0	missing	multimon-ng, libcodec2-1.2, libncursesw6
+ziiro	1.1.0-1	ok	
+zread	0.4.5-1	ok	
+zrterm	1.1	missing	ncurses-term
+zsynth	1.0.0	ok	

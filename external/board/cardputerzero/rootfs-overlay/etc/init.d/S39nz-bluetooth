@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# S39nz-bluetooth - the Bluetooth radio follows the setting in Services
+# (nz-admin bluetooth on|off; /data/etc/nz/bluetooth, default on).  Without the
+# Bluetooth service (package nz-bluez) the radio is switched off, so that nothing
+# shows Bluetooth as available.  Runs before S40bluetoothd (from nz-bluez).
+. /usr/lib/nz/bluetooth.sh
+case "$1" in
+start|restart|reload) bt_apply ;;
+stop|status) ;;
+*) echo "usage: $0 start" >&2; exit 1 ;;
+esac

@@ -32,12 +32,15 @@ for f in ["Image", "bcm2710-rpi-3-b.dtb", "overlays/disable-bt.dtbo"]:
     subprocess.run(["mcopy", "-n", "-i", f"{img}@@{lba * 512}", f"::{f}", os.path.join(tmp, os.path.basename(f))], check=True)
 # what the firmware would do for "dtoverlay=disable-bt": give the PL011 back to the console
 subprocess.run(["fdtoverlay", "-i", os.path.join(tmp, "bcm2710-rpi-3-b.dtb"), "-o", os.path.join(tmp, "qemu.dtb"), os.path.join(tmp, "disable-bt.dtbo")], check=True)
-work = os.path.join(tmp, "sd.img"); shutil.copy(img, work)
+work = os.path.join(tmp, "sd.img"); subprocess.run(["cp", "--sparse=always", img, work], check=True)
 size = os.path.getsize(work); p2 = 1
+# NZ_CARD_GB: emulate a card of that size (sparse file).  Default 2 GB: a data partition
+# of about 1 GB - still far from a real card's layout; use 16 or more for layout questions.
+size = max(size, int(float(os.environ.get("NZ_CARD_GB", "2")) * (1 << 30)))
 while p2 < size: p2 <<= 1
 os.truncate(work, p2)                       # QEMU SD cards must be a power of two
 mon = os.path.join(tmp, "mon.sock")
-cmdline = ("root=/dev/mmcblk0p2 rootfstype=ext4 rootwait ro console=tty1 console=ttyAMA0,115200 fbcon=font:6x8 "
+cmdline = ("root=/dev/mmcblk0p5 rootfstype=ext4 rootwait ro console=tty1 console=ttyAMA0,115200 fbcon=font:6x8 "
            "bcm2708_fb.fbwidth=320 bcm2708_fb.fbheight=170 bcm2708_fb.fbdepth=16 nz.qemu=1 loglevel=4")
 if os.environ.get("NZ_ROOT_RW"): cmdline = cmdline.replace(" rootwait ro ", " rootwait rw ")   # recovery experiment
 cmd = ["qemu-system-aarch64", "-M", "raspi3b", "-kernel", os.path.join(tmp, "Image"), "-dtb", os.path.join(tmp, "qemu.dtb"),
@@ -109,13 +112,18 @@ if ok:
     sh("i=0; while [ $i -lt 30 ] && grep -q ' /boot vfat rw' /proc/mounts; do sleep 2; i=$((i+1)); done", timeout=90)
     rc, o = sh("cat /proc/cmdline; mount | grep -E ' / |/boot |/data '")
     if "/data type" in o:      # rc3 layout: read-only system partition + data partition
-        T("root on mmcblk0p2 read-only, boot read-only, data partition read-write", "root=/dev/mmcblk0p2" in o and " / type ext4 (ro" in o and "/boot type vfat (ro" in o and "/dev/mmcblk0p3 on /data type ext4 (rw" in o, o.strip().split("\n", 1)[-1])
-        rc, o = sh("! touch /etc/nz-ro-test 2>/dev/null && nz-rw touch /etc/nz-rw-test && ls /etc/nz-rw-test && nz-rw rm /etc/nz-rw-test && grep ' / ext4 ro' /proc/mounts")
-        T("system files refuse writes; nz-rw opens the partition and closes it again", rc == 0, o.strip())
-        rc, o = sh("cat /run/nz/data-format.log; echo type=$(nz-growpart --type /dev/mmcblk0 3) bs=$(tune2fs -l /dev/mmcblk0p3 | awk '/^Block size/{print $3}'); df -k /data | tail -n1; grep -q formatted /run/nz/data-format.log && [ $(nz-growpart --type /dev/mmcblk0 3) = 83 ] && tune2fs -l /dev/mmcblk0p3 | grep -q '^Block size: *4096' && [ $(df -k /data | awk 'END{print $2}') -gt 60000 ]")
+        T("root on mmcblk0p5 read-only, boot read-only, data partition read-write", "root=/dev/mmcblk0p5" in o and " / type ext4 (ro" in o and "/boot type vfat (ro" in o and "/dev/mmcblk0p7 on /data type ext4 (rw" in o, o.strip().split("\n", 1)[-1])
+        rc, st = sh("cat /run/nz/packages-state 2>/dev/null")
+        if st.strip() == "on":   # packages on the data partition: the system partition is never opened
+            rc, o = sh("! touch /nz-ro-test 2>/dev/null && ! touch /var/nz-ro-test 2>/dev/null && touch /usr/nz-layer-test && ls /data/packages/usr/upper/nz-layer-test && rm /usr/nz-layer-test && grep ' / ext4 ro' /proc/mounts && ! dmesg | grep -q 'mmcblk0p5.*re-mounted.*r/w'")
+            T("the system partition refuses writes and was never made writable; a write below /usr lands on the data partition", rc == 0, o.strip())
+        else:
+            rc, o = sh("! touch /etc/nz-ro-test 2>/dev/null && nz-rw touch /etc/nz-rw-test && ls /etc/nz-rw-test && nz-rw rm /etc/nz-rw-test && grep ' / ext4 ro' /proc/mounts")
+            T("system files refuse writes; nz-rw opens the partition and closes it again", rc == 0, o.strip())
+        rc, o = sh("cat /run/nz/data-format.log; echo type=$(nz-growpart --type /dev/mmcblk0 7) bs=$(tune2fs -l /dev/mmcblk0p7 | awk '/^Block size/{print $3}'); df -k /data | tail -n1; grep -q formatted /run/nz/data-format.log && [ $(nz-growpart --type /dev/mmcblk0 7) = 83 ] && tune2fs -l /dev/mmcblk0p7 | grep -q '^Block size: *4096' && [ $(df -k /data | awk 'END{print $2}') -gt 60000 ]")
         if not os.environ.get("NZ_SECOND_BOOT"): T("first start created the data filesystem at the full size of the card and marked it done", rc == 0, o.strip()[-300:])
         rc, o = sh("awk '$3==\"S12nz-data\"{print $2-$1}' /run/nz/rcS-times")
-        T("first-start storage step took under 10 s in the emulator", rc == 0 and o.strip() and float(o.strip().split()[-1]) < 10, o.strip())
+        T("first-start storage step took under 20 s in the emulator", rc == 0 and o.strip() and float(o.strip().split()[-1]) < 20, o.strip())   # 10-14 s since the package layer; 6.5 s was measured on hardware before it
         rc, o = sh("for d in home root; do [ ! -d /$d ] || grep -q \" /$d \" /proc/mounts || exit 1; done; echo persist > /root/nz-test && ls /data/root/nz-test && rm /root/nz-test")
         T("/root (and /home where present) live on the data partition", rc == 0, o.strip())
         rc, o = sh("grep ' /var/lib ' /proc/mounts && mkdir /var/lib/nz-test && rmdir /var/lib/nz-test && { ls -ld /var/lib/dpkg 2>/dev/null | grep -o 'dpkg.*'; pidof syslogd >/dev/null && echo syslogd-running; }")
@@ -124,7 +132,7 @@ if ok:
         T("curl speaks https (TLS handshake and download against a local test server)", rc == 0 and ("hello-over-tls" in o or "no-nz-m5" in o), o.strip()[-200:])
         rc, o = sh("cat /run/nz/keymap"); T("Sym-layer table loaded into the console keymap (read back, 0 errors)", rc == 0 and ", 0 errors" in o and "32 keys" in o, o.strip())
     else:
-        T("root on mmcblk0p2 (rw) and boot partition mounted (ro)", "root=/dev/mmcblk0p2" in o and " / type ext4 (rw" in o and "/boot type vfat (ro" in o, o.strip().split("\n", 1)[-1])
+        T("root on mmcblk0p5 (rw) and boot partition mounted (ro)", "root=/dev/mmcblk0p5" in o and " / type ext4 (rw" in o and "/boot type vfat (ro" in o, o.strip().split("\n", 1)[-1])
     rc, o = sh("ls /lib/modules/$(uname -r)/modules.dep && lsmod | wc -l"); T("modules for the running kernel", rc == 0, o.strip())
     rc, o = sh("nz-diag --report"); T("nz-diag --report runs (devices absent under QEMU are expected)", rc is not None and "hardware report" in o, o.strip()[-300:])
     open(os.path.join(out, "nz-diag-report.txt"), "w").write(o)
@@ -145,12 +153,19 @@ if ok:
     if first and pw:
         # The emulated USB keyboard sometimes loses a key press.  The prompt then sees two
         # different entries and asks again; type the pair again (up to three attempts).
+        # Screens of the kit (dev23): Enter on "Set a password", the password twice, a key
+        # for the message, Enter on the first time zone (Etc/UTC).
+        monitor("sendkey ret"); time.sleep(2)
         for attempt in range(3):
-            typ(pw); typ(pw); time.sleep(6)
-            rc, o = sh("ls /data/etc/nz/firstboot-done")
+            typ(pw); typ(pw); time.sleep(4)
+            rc, o = sh("grep -c '^zero:\\$6\\$' /etc/shadow")
             if rc == 0: break
             print(f"note: password entry {attempt + 1} was not accepted (lost key press in the emulator); typing again", flush=True)
-            monitor("sendkey shift"); time.sleep(2)
+            monitor("sendkey ret"); time.sleep(2)            # the message "The two entries differ"
+        shot("firstboot-password-set")
+        monitor("sendkey ret"); time.sleep(2)                # the message "Password set"
+        shot("firstboot-timezone")
+        monitor("sendkey ret"); time.sleep(5)                # time zone: Etc/UTC
         rc, o = sh("grep -c '^zero:\\$6\\$' /etc/shadow && ls /data/etc/nz/firstboot-done && cat /data/etc/nz/ssh && /etc/init.d/S50dropbear status && tr '\\0' ' ' < /proc/$(cat /var/run/dropbear.pid)/cmdline")
         T("password typed twice on the keyboard: stored as a SHA-512 hash, SSH started (with -w: no root login)", rc == 0 and " -w" in o, o.strip().replace("\n", " "))
         rc, o = sh(f"DROPBEAR_PASSWORD='{pw}' dbclient -y -y zero@127.0.0.1 'id -un; id -u' 2>&1 | tail -n 2; DROPBEAR_PASSWORD='{pw}' dbclient -y -y root@127.0.0.1 id 2>&1 | tail -n 1", 120)
@@ -159,8 +174,12 @@ if ok:
         T("sudo: zero becomes root with the password, not with a wrong one", o.strip().splitlines()[0] == "0" and o.strip().splitlines()[-1] != "0", o.strip().replace("\n", " | "))
         rc, o = sh(f"printf 'badold\\nnewpass99\\nnewpass99\\n' | nz-admin set-password 2>&1 | tail -n 1; printf '{pw}\\nnewpass99\\nnewpass99\\n' | nz-admin set-password 2>&1 | tail -n 1; echo newpass99 | su -s /bin/sh zero -c 'sudo -S -k id -u' 2>/dev/null")
         T("password change needs the current password", "Wrong password" in o and "Password set" in o and o.strip().splitlines()[-1] == "0", o.strip().replace("\n", " | "))
+        rc, o = sh("printf 'stolen99\\n' | nz-admin set-password --first 2>&1 | tail -n 1; printf 'stolen99\\n' | nz-admin set-password --stdin; echo rc=$?; printf 'newpass99\\nshort\\n' | nz-admin set-password --stdin; echo rc=$?; printf 'newpass99\\nnewpass77\\n' | nz-admin set-password --stdin; echo rc=$?; echo newpass77 | su -s /bin/sh zero -c 'sudo -S -k id -u' 2>/dev/null")
+        T("password from a screen (--stdin): the current one is always asked (--first included), 6 characters at least", "rc=1" in o and "rc=4" in o and "rc=0" in o and o.strip().splitlines()[-1] == "0", o.strip().replace("\n", " | "))
     elif first:
-        monitor("sendkey ret"); time.sleep(6)
+        # Esc on the first screen skips; a key for the message; Esc on the time zone; a key
+        for k in ("esc", "ret", "esc", "ret"): monitor(f"sendkey {k}"); time.sleep(2.5)
+        time.sleep(3)
         rc, o = sh("grep '^zero:' /etc/shadow | cut -d: -f2; ls /data/etc/nz/firstboot-done; /etc/init.d/S50dropbear status; echo dropbear-status=$?; pidof dropbear; true")
         T("password skipped: SSH stays off, the prompt does not return", "!" in o and "firstboot-done" in o and "dropbear-status=1" in o, o.strip().replace("\n", " "))
     rc, o = sh("su -s /bin/sh zero -c 'sudo -n true' 2>&1 | tail -n1; su -s /bin/sh zero -c 'sudo -n /usr/sbin/nz-admin status' | tr '\\n' ' '")
@@ -198,7 +217,7 @@ if ok:
     else:
         send("poweroff\n"); expect(rb"(reboot: Power down|System halted|Requesting system poweroff)", 90)
 time.sleep(2); q.kill(); log.close()
-if os.environ.get("NZ_SAVE_DISK"): shutil.copy(work, os.environ["NZ_SAVE_DISK"])   # card contents for a second boot
+if os.environ.get("NZ_SAVE_DISK"): subprocess.run(["cp", "--sparse=always", work, os.environ["NZ_SAVE_DISK"]], check=True)   # card contents for a second boot
 res["passed"] = sum(t["ok"] for t in res["tests"]); res["total"] = len(res["tests"])
 json.dump(res, open(os.path.join(out, "qemu-results.json"), "w"), indent=1)
 shutil.rmtree(tmp, ignore_errors=True)

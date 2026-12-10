@@ -1,0 +1,16 @@
+# Online update, with the "server" on a USB drive (file:// instead of https://).
+# Drive: index (newer version), index-same (this version), index-badsum, update.nzu
+the server :: modprobe usb-storage; sleep 5; mkdir -p /mnt && mount -o ro /dev/sda /mnt && ls /mnt && echo 'file:///mnt/' > /run/nz/sysupdate-test
+without a server: a clear message, nothing changes :: echo 'file:///nowhere/' > /run/nz/sysupdate-test; nz-sysupdate check; r=$?; echo 'file:///mnt/' > /run/nz/sysupdate-test; [ $r != 0 ]
+check: a newer version is offered with its size :: nz-sysupdate check; nz-sysupdate check | grep -q '^available=' && nz-sysupdate check | grep -q '^bytes=[0-9]'
+as user zero through the settings helper :: su -s /bin/sh zero -c 'sudo -n /usr/sbin/nz-admin system check' | grep '^available='
+a version that is not newer is not offered :: mkdir -p /tmp/srv && cp /mnt/index-same /tmp/srv/index && echo 'file:///tmp/srv/' > /run/nz/sysupdate-test && nz-sysupdate check | grep '^uptodate=1' && nz-sysupdate download | grep 'latest version'; echo 'file:///mnt/' > /run/nz/sysupdate-test
+a download that does not match the published checksum is thrown away :: mkdir -p /data/cache/srv && cp /mnt/index-badsum /data/cache/srv/index && ln -sf /mnt/update.nzu /data/cache/srv/update.nzu && echo 'file:///data/cache/srv/' > /run/nz/sysupdate-test; nz-sysupdate download; r=$?; echo 'file:///mnt/' > /run/nz/sysupdate-test; rm -rf /data/cache/srv; ls -la /data/cache/sysupdate; [ $r != 0 ] && [ -z "$(ls /data/cache/sysupdate)" ] && ! nz-sysupdate status | grep -q pending
+@expect-slot 2
+@hardoff-during 12 :: nz-sysupdate download
+power cut while the update was being fetched and written: nothing waits :: mkdir -p /mnt && mount -o ro /dev/sda /mnt && echo 'file:///mnt/' > /run/nz/sysupdate-test; ls -la /data/cache/sysupdate/; ! nz-sysupdate status | grep -q pending
+download again, checked, installed; the downloaded file is removed :: nz-sysupdate download && nz-sysupdate status | grep '^pending=B' && [ -z "$(ls /data/cache/sysupdate)" ]
+@expect-slot 3
+@restart nz-sysupdate restart
+the new version runs :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=B' && nz-sysupdate status | grep -q '^last=ok'
+now nothing newer is offered :: mkdir -p /mnt && mount -o ro /dev/sda /mnt && echo 'file:///mnt/' > /run/nz/sysupdate-test && nz-sysupdate check | grep '^uptodate=1'

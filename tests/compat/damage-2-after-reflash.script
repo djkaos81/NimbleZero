@@ -1,0 +1,2 @@
+B1 after writing the dev2 image over the card :: grep PACKAGES /etc/nz-release; cat /run/nz/packages-state; ls /run/nz/ | tr '\n' ' '; cut -d: -f1 /etc/passwd | head -n2; ls /usr/bin | wc -l; /usr/bin/nz-console --help 2>&1 | head -n2; pidof pulseaudio; dmesg | grep -i -E 'ext4|overlay|packages|bad' | tail -n 15; [ "$(cat /run/nz/packages-state)" = on ] && ! dmesg | grep -q -i 'EXT4-fs error'
+B2 details :: mount | grep -E 'overlay|mmcblk'; dmesg | tail -n 25; ls -la /data/packages/; true

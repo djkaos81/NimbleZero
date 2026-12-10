@@ -1,0 +1,13 @@
+#!/bin/sh
+# Put the saved system volume in effect once the sound service (if one is installed)
+# answers.  In the background: never delays the start.
+case "$1" in
+start)
+	(
+		if command -v pactl >/dev/null 2>&1; then
+			i=0; while ! pactl info >/dev/null 2>&1 && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done
+		fi
+		nz-admin apply-volume 2>/dev/null
+	) &
+	;;
+esac

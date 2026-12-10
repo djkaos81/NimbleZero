@@ -24,32 +24,59 @@ size = os.path.getsize(img)
 with open(img, "rb") as f:
     mbr = f.read(512)
 check("MBR boot signature 55AA", mbr[510:512] == b"\x55\xaa")
-parts = []
-for i in range(4):
-    e = mbr[446 + 16 * i: 462 + 16 * i]
-    boot, ptype, lba, n = e[0], e[4], struct.unpack("<I", e[8:12])[0], struct.unpack("<I", e[12:16])[0]
-    if ptype: parts.append((i + 1, boot, ptype, lba, n))
-check("three partitions (boot, system, data)", len(parts) == 3, parts)
-p1, p2 = parts[0], parts[1]
-p3 = parts[2] if len(parts) > 2 else None
-if p3:
-    check("p3 (data) is type DA (created or adopted at first start) and begins exactly where the image file ends, so flashing never overwrites it",
-          p3[2] == 0xDA and p2[3] + p2[4] <= p3[3] and p3[3] * 512 == size, f"{p3} image={size // 512} sectors")
-check("p1 is FAT32-LBA (0x0C) and bootable", p1[2] == 0x0C and p1[1] == 0x80, hex(p1[2]))
-check("p2 is Linux (0x83)", p2[2] == 0x83, hex(p2[2]))
-check("partitions inside image and not overlapping", p1[3] + p1[4] <= p2[3] and (p2[3] + p2[4]) * 512 <= size,
-      f"p1 {p1[3]}+{p1[4]} p2 {p2[3]}+{p2[4]} img {size//512} sectors")
-check("p1 starts on a 1 MiB boundary", p1[3] % 2048 == 0, p1[3])
+# Layout since dev8 (docs/SYSTEM-UPDATE.md): p1 FAT NZBOOT (bootcode.bin, autoboot.txt), p2/p3
+# FAT start files of slot A/B, p4 extended around p5/p6 (ext4 system of slot A/B) and p7 (data,
+# type DA, created at the first start).
+def table(off):
+    f = open(img, "rb"); f.seek(off * 512); s = f.read(512); out = []
+    for i in range(4):
+        e = s[446 + 16 * i: 462 + 16 * i]
+        out.append((e[0], e[4], struct.unpack("<I", e[8:12])[0], struct.unpack("<I", e[12:16])[0]))
+    return out
+parts = [(i + 1,) + e for i, e in enumerate(table(0)) if e[1]]
+ext = [p for p in parts if p[2] in (0x05, 0x0F)]
+if ext:
+    cur, n = ext[0][3], 5
+    while n < 16:
+        t = table(cur)
+        if t[0][1]: parts.append((n, t[0][0], t[0][1], cur + t[0][2], t[0][3])); n += 1
+        if not t[1][1]: break
+        cur = ext[0][3] + t[1][2]
+P = {p[0]: p for p in parts}
+check("partitions p1-p3, extended p4, logical p5-p7 (boot, slot A/B start files, slot A/B system, data)",
+      sorted(P) == [1, 2, 3, 4, 5, 6, 7], [(p[0], hex(p[2]), p[3], p[4]) for p in parts])
+p1, p2 = P.get(1), P.get(2)
+p5, p7 = P.get(5), P.get(7)
+check("p1 is FAT32-LBA (0x0C) and bootable", p1 and p1[2] == 0x0C and p1[1] == 0x80, p1 and hex(p1[2]))
+check("p2 and p3 (start files of slot A and B) are FAT32-LBA (0x0C)", all(P.get(i) and P[i][2] == 0x0C for i in (2, 3)))
+check("p5 and p6 (system of slot A and B) are Linux (0x83)", all(P.get(i) and P[i][2] == 0x83 for i in (5, 6)))
+if p7:
+    check("p7 (data) is type DA (created at the first start) and begins exactly where the image file ends, so flashing never overwrites it",
+          p7[2] == 0xDA and p7[3] * 512 == size, f"{p7} image={size // 512} sectors")
+ins = [p for p in parts if p[2] not in (0x05, 0x0F, 0xDA)]
+ins.sort(key=lambda p: p[3])
+check("partitions inside image and not overlapping",
+      all((p[3] + p[4]) * 512 <= size for p in ins) and all(a[3] + a[4] <= b[3] for a, b in zip(ins, ins[1:])),
+      [(p[0], p[3], p[4]) for p in ins])
+check("p1 starts on a 1 MiB boundary", p1 and p1[3] % 2048 == 0, p1 and p1[3])
 
 tmp = tempfile.mkdtemp(prefix="nzimg.")
 boot = os.path.join(tmp, "boot"); os.mkdir(boot)
-fat = f"{img}@@{p1[3] * 512}"
-r = run(["mcopy", "-s", "-n", "-i", fat, "::", boot])
-check("FAT boot partition readable (mtools)", r.returncode == 0, r.stderr.strip())
+nzboot = os.path.join(tmp, "nzboot"); os.mkdir(nzboot)
+r = run(["mcopy", "-s", "-n", "-i", f"{img}@@{p1[3] * 512}", "::", nzboot])
+check("FAT boot partition p1 readable (mtools)", r.returncode == 0, r.stderr.strip())
+for f in ["bootcode.bin", "autoboot.txt"]:
+    check(f"p1 file {f}", os.path.isfile(os.path.join(nzboot, f)) and os.path.getsize(os.path.join(nzboot, f)) > 0)
+ab = open(os.path.join(nzboot, "autoboot.txt")).read() if os.path.isfile(os.path.join(nzboot, "autoboot.txt")) else ""
+abs_ = re.sub(r"\s+", " ", re.sub(r"#.*", "", ab)).strip()
+check("autoboot.txt: A/B start (tryboot_a_b=1), slot A on p2, tryboot on p3",
+      "tryboot_a_b=1" in abs_ and re.search(r"\[all\].*boot_partition=2.*\[tryboot\] boot_partition=3", abs_) is not None, abs_)
+r = run(["mcopy", "-s", "-n", "-i", f"{img}@@{p2[3] * 512}", "::", boot])
+check("slot A start files p2 readable (mtools)", r.returncode == 0, r.stderr.strip())
 B = lambda *p: os.path.join(boot, *p)
-for f in ["bootcode.bin", "start.elf", "fixup.dat", "config.txt", "cmdline.txt", "bcm2710-rpi-cm0.dtb",
+for f in ["start.elf", "fixup.dat", "config.txt", "cmdline.txt", "bcm2710-rpi-cm0.dtb",
           "config-safe.txt", "cmdline-safe.txt"]:
-    check(f"boot file {f}", os.path.isfile(B(f)) and os.path.getsize(B(f)) > 0)
+    check(f"slot A file {f}", os.path.isfile(B(f)) and os.path.getsize(B(f)) > 0)
 
 def parse_cfg(path):
     kv, ovl = {}, []
@@ -73,7 +100,7 @@ for cfgname in ["config.txt", "config-safe.txt"]:
     check(f"{cfgname}: every dtoverlay= has a .dtbo ({len(ovl)})", not missing, missing)
     cl = kv.get("cmdline", "cmdline.txt")
     c = open(B(cl)).read() if os.path.isfile(B(cl)) else ""
-    check(f"{cfgname}: {cl} roots on partition 2", "root=/dev/mmcblk0p2" in c and "rootwait" in c, c.strip()[:120])
+    check(f"{cfgname}: {cl} roots on partition 5 (slot A system)", re.search(r"root=/dev/mmcblk0p5\b", c) is not None and "rootwait" in c, c.strip()[:120])
     # overlays must resolve against the CM0 base device tree
     base = B("bcm2710-rpi-cm0.dtb")
     if ovl and os.path.isfile(base) and not missing:
@@ -125,7 +152,7 @@ check("kernel version string found in Image", bool(kver), kver)
 # ---- root filesystem
 ext = os.path.join(tmp, "rootfs.ext4")
 with open(img, "rb") as f, open(ext, "wb") as o:
-    f.seek(p2[3] * 512); left = p2[4] * 512
+    f.seek(p5[3] * 512); left = p5[4] * 512
     while left > 0:
         b = f.read(min(left, 1 << 22))
         if not b: break
@@ -191,8 +218,10 @@ if os.path.exists(R("/etc/inittab")):
         check("launcher menus present (nz-pick, Options, Services, Store + backend + official list)",
               all(os.path.exists(R(f)) for f in ["/usr/bin/nz-pick", "/usr/bin/nz-options", "/usr/bin/nz-services", "/usr/bin/nz-store", "/usr/bin/nz-store-backend", "/usr/share/nz/store-official.list",
                                                  "/usr/share/applications/nz-options.desktop", "/usr/share/applications/nz-services.desktop", "/usr/share/applications/nz-store.desktop"]))
-        check("multimedia: ffmpeg, ffprobe, PulseAudio (daemon, pactl, libpulse), libv4l, v4l2-ctl",
-              all(os.path.exists(R(f)) for f in ["/usr/bin/ffmpeg", "/usr/bin/ffprobe", "/usr/bin/pulseaudio", "/usr/bin/pactl", "/usr/lib/libpulse.so.0", "/usr/lib/libv4l2.so.0", "/usr/bin/v4l2-ctl"]))
+        # Since v0.2.0 multimedia comes as packages (package set 0.2); the base is cut without it.
+        mm = ["/usr/bin/ffmpeg", "/usr/bin/pipewire", "/usr/bin/pactl", "/usr/lib/libpulse.so.0", "/usr/lib/libv4l2.so.0", "/usr/bin/v4l2-ctl"]
+        check("multimedia (ffmpeg, PipeWire, libpulse, libv4l, v4l2-ctl) is not in the base; it comes as packages",
+              not [f for f in mm if os.path.lexists(R(f))], [f for f in mm if os.path.lexists(R(f))])
     check("licence texts shipped in the image", os.path.isfile(R("/usr/share/licenses/NimbleZero/COPYING")) and os.path.isfile(R("/usr/share/licenses/manifest.csv")))
     check("no boot-time seed file write (S01seedrng removed)", not os.path.exists(R("/etc/init.d/S01seedrng")))
 check("config.txt disables the firmware framebuffer", parse_cfg(B("config.txt"))[0].get("max_framebuffers") == "0")

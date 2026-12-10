@@ -1,0 +1,18 @@
+# Video memory: 64 MB by default; the choice made in Options is kept on the data partition
+# and written into the config.txt of the running slot and of every installed update.
+# Drive: an update file of the same build (update.nzu).  What the firmware does with
+# gpu_mem cannot be seen in the emulator.
+the default is 64 MB; slot A's config.txt has no block of the device's own :: ( nz-admin status | grep '^video-memory=64$' && mkdir -p /tmp/s && mount -t vfat -o ro /dev/mmcblk0p2 /tmp/s && grep -c '^gpu_mem=' /tmp/s/config.txt | grep -qx 1 && grep '^gpu_mem=64$' /tmp/s/config.txt && ! grep -q 'NimbleZero settings of this device' /tmp/s/config.txt; r=$?; umount /tmp/s; exit $r )
+the config.txt on the first partition says that changing it has no effect :: head -n 2 /boot/config.txt; head -n 1 /boot/config.txt | grep -q 'changing this file has no effect' && grep -q '^gpu_mem=64$' /boot/config.txt
+values the firmware could not start with are refused; nothing is written :: ! nz-admin set video-memory 16 && ! nz-admin set video-memory 256 && ! nz-admin set video-memory x && [ ! -e /data/etc/nz/video-memory ]
+128 MB is chosen: saved, and the last gpu_mem line of the running slot's config.txt :: ( nz-admin set video-memory 128 && nz-admin status | grep '^video-memory=128$' && mount -t vfat -o ro /dev/mmcblk0p2 /tmp/s && tail -n 4 /tmp/s/config.txt && grep '^gpu_mem=' /tmp/s/config.txt | tail -n 1 | grep -qx 'gpu_mem=128'; r=$?; umount /tmp/s; exit $r )
+choosing again does not add a second block; the rest of the file is as built :: ( nz-admin set video-memory 32 && nz-admin set video-memory 128 && mount -t vfat -o ro /dev/mmcblk0p2 /tmp/s && grep -c 'NimbleZero settings of this device' /tmp/s/config.txt | grep -qx 1 && grep -v -e '^# NimbleZero settings' -e '^\[all\]$' -e '^gpu_mem=128$' /tmp/s/config.txt | cmp - /usr/share/nz/config-default.txt; r=$?; umount /tmp/s; exit $r )
+the slot is not left mounted :: ! grep -q mmcblk0p2 /proc/mounts
+a system update is installed: the new slot's config.txt carries the choice :: ( modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && nz-sysupdate install /mnt/update.nzu && mount -t vfat -o ro /dev/mmcblk0p3 /tmp/s && tail -n 4 /tmp/s/config.txt && grep '^gpu_mem=' /tmp/s/config.txt | tail -n 1 | grep -qx 'gpu_mem=128'; r=$?; umount /tmp/s; exit $r )
+@expect-slot 3
+@restart nz-sysupdate restart
+slot B runs, confirmed; the setting is still 128 :: nz-sysupdate status | grep '^running=B' && nz-sysupdate status | grep '^last=ok' && nz-admin status | grep '^video-memory=128$'
+a change now goes into slot B's config.txt :: ( mkdir -p /tmp/s && nz-admin set video-memory 32 && mount -t vfat -o ro /dev/mmcblk0p3 /tmp/s && grep '^gpu_mem=' /tmp/s/config.txt | tail -n 1 | grep -qx 'gpu_mem=32'; r=$?; umount /tmp/s; exit $r )
+@expect-slot 3
+@restart reboot
+after a restart the device still starts and the setting is kept :: nz-admin status | grep '^video-memory=32$' && nz-sysupdate status | grep '^running=B'

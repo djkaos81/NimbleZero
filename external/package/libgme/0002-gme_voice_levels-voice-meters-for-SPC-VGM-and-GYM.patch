@@ -1,0 +1,416 @@
+From: NimbleZero <https://github.com/djkaos81/NimbleZero>
+Subject: [PATCH] gme_voice_levels: voice meters for SPC, VGM and GYM
+
+New function gme_voice_levels(): how loud each voice has been since the
+last call, for the voice meters of the NimbleZero Media Player.  The other
+emulator types (NSF, GBS, AY, HES, KSS, SAP) give their voices' output
+through gme_new_emu_multi_channel already; these three cannot.
+
+SPC: envelope times voice volume.  VGM and GYM: peak of each channel of the
+YM2612 (Nuked) and YM2413 (emu2413), range of the PCM samples, volume of the
+PSG oscillators.  Voice names of YM2413 VGM files say what mute_voices does
+with them ("FM 6-9", "Rhythm").
+
+Signed-off-by: NimbleZero <https://github.com/djkaos81/NimbleZero>
+---
+--- a/gme/Gym_Emu.cpp
++++ b/gme/Gym_Emu.cpp
+@@ -239,6 +239,8 @@
+ 	prev_dac_count = 0;
+ 	dac_enabled    = false;
+ 	dac_amp        = -1;
++	dac_min        = 255;
++	dac_max        = 0;
+ 
+ 	fm.reset();
+ 	apu.reset();
+@@ -289,6 +291,8 @@
+ 
+ 	for ( int i = 0; i < dac_count; i++ )
+ 	{
++		if ( dac_buf [i] < dac_min ) dac_min = dac_buf [i];
++		if ( dac_buf [i] > dac_max ) dac_max = dac_buf [i];
+ 		int delta = dac_buf [i] - dac_amp;
+ 		dac_amp += delta;
+ 		dac_synth.offset_resampled( time, delta, &blip_buf );
+@@ -378,3 +382,18 @@
+ 	Dual_Resampler::dual_play( count, out, blip_buf );
+ 	return 0;
+ }
++
++// NimbleZero: see gme_voice_levels
++int Gym_Emu::voice_levels( int* out, int max )
++{
++	int v [8] = { 0 };
++#ifdef VGM_YM2612_NUKED
++	for ( int i = 0; i < 6; i++ ) v [i] = fm.level( i );
++#endif
++	if ( !dac_muted && dac_max > dac_min ) v [6] = (dac_max - dac_min) * 128;
++	dac_min = 255; dac_max = 0;
++	for ( int i = 0; i < Sms_Apu::osc_count; i++ ) if ( apu.osc_level( i ) > v [7] ) v [7] = apu.osc_level( i );
++	int n = max < 8 ? max : 8;
++	for ( int i = 0; i < n; i++ ) out [i] = v [i] > 32767 ? 32767 : v [i];
++	return n;
++}
+--- a/gme/Gym_Emu.h
++++ b/gme/Gym_Emu.h
+@@ -32,6 +32,9 @@
+ 
+ 	static gme_type_t static_type() { return gme_gym_type; }
+ 
++	// NimbleZero: see gme_voice_levels
++	int voice_levels( int* out, int max );
++
+ public:
+ 	// deprecated
+ 	using Music_Emu::load;
+@@ -66,6 +69,7 @@
+ 
+ 	// dac (pcm)
+ 	int dac_amp;
++	int dac_min, dac_max; // NimbleZero: PCM range since voice_levels was called
+ 	int prev_dac_count;
+ 	bool dac_enabled;
+ 	bool dac_muted;
+--- a/gme/Sms_Apu.h
++++ b/gme/Sms_Apu.h
+@@ -26,6 +26,9 @@
+ 	// which refer to Square 1, Square 2, Square 3, and Noise. If buffer is NULL,
+ 	// silences oscillator.
+ 	enum { osc_count = 4 };
++
++	// NimbleZero: volume of oscillator i, 0 to 32767 (0 if it has no output)
++	int osc_level( int i ) const { return oscs [i]->output ? oscs [i]->volume * 512 - (oscs [i]->volume == 64) : 0; }
+ 	void osc_output( int index, Blip_Buffer* mono );
+ 	void osc_output( int index, Blip_Buffer* center, Blip_Buffer* left, Blip_Buffer* right );
+ 
+--- a/gme/Snes_Spc.h
++++ b/gme/Snes_Spc.h
+@@ -59,6 +59,9 @@
+ 	enum { voice_count = 8 };
+ 	void mute_voices( int mask );
+ 
++	// NimbleZero: level of voice i, 0 to 32767
++	int voice_level( int i ) const { return dsp.voice_level( i ); }
++
+ 	// If true, prevents channels and global volumes from being phase-negated.
+ 	// Only supported by fast DSP.
+ 	void disable_surround( bool disable = true );
+--- a/gme/Spc_Dsp.h
++++ b/gme/Spc_Dsp.h
+@@ -94,6 +94,9 @@
+ 
+ 	enum env_mode_t { env_release, env_attack, env_decay, env_sustain };
+ 	enum { brr_buf_size = 12 };
++	// NimbleZero: envelope times volume of voice i, 0 to 32767
++	int voice_level( int i ) const;
++
+ 	struct voice_t
+ 	{
+ 		int buf [brr_buf_size*2];// decoded samples (twice the size to simplify wrap handling)
+@@ -116,6 +119,7 @@
+ #ifdef SPC_ISOLATED_ECHO_BUFFER
+ 		// Echo buffer, for dodgy SPC rips that were only made to work in dodgy emulators
+ 		uint8_t echo_ram [64 * 1024];
++
+ #endif
+ 
+ 		// Echo history keeps most recent 8 samples (twice the size to simplify wrap handling)
+@@ -218,4 +222,16 @@
+ 
+ #define SPC_LESS_ACCURATE 1
+ 
++inline int Spc_Dsp::voice_level( int i ) const
++{
++	voice_t const& v = m.voices [i];
++	int l = v.volume [0], r = v.volume [1];
++	if ( l < 0 ) l = -l;
++	if ( r < 0 ) r = -r;
++	int vol = l > r ? l : r;      // 0 to 128
++	int x = v.env * vol >> 3;     // env 0 to 0x7FF
++	return x > 32767 ? 32767 : x;
++}
++
++
+ #endif
+--- a/gme/Spc_Emu.h
++++ b/gme/Spc_Emu.h
+@@ -11,6 +11,13 @@
+ 
+ class Spc_Emu : public Music_Emu {
+ public:
++	// NimbleZero: see gme_voice_levels
++	int voice_levels( int* out, int max ) const
++	{
++		int n = 0;
++		for ( ; n < max && n < Snes_Spc::voice_count; n++ ) out [n] = apu.voice_level( n );
++		return n;
++	}
+ 	// The Super Nintendo hardware samples at 32kHz. Other sample rates are
+ 	// handled by resampling the 32kHz output; emulation accuracy is not affected.
+ 	enum { native_sample_rate = 32000 };
+--- a/gme/Vgm_Emu.cpp
++++ b/gme/Vgm_Emu.cpp
+@@ -364,7 +364,11 @@
+ 		"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6", "PCM", "PSG"
+ 	};
+ 	static const char* const psg_names [] = { "Square 1", "Square 2", "Square 3", "Noise" };
+-	set_voice_names( uses_fm ? fm_names : psg_names );
++	// NimbleZero: what the voices are on a YM2413 (see mute_voices_)
++	static const char* const opll_names [] = {
++		"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6-9", "Rhythm", "PSG"
++	};
++	set_voice_names( !uses_fm ? psg_names : ym2413[0].enabled() && !ym2612[0].enabled() ? opll_names : fm_names );
+ 
+ 	// do after FM in case output buffer is changed
+ 	return Classic_Emu::setup_buffer( psg_rate );
+@@ -445,6 +449,55 @@
+ 
+ // Emulation
+ 
++// NimbleZero: level of channel i of a YM2612, 0 if the emulator can't tell
++#ifdef VGM_YM2612_NUKED
++static inline int ym2612_level( Ym2612_Emu& e, int i ) { return e.level( i ); }
++#else
++static inline int ym2612_level( Ym2612_Emu&, int ) { return 0; }
++#endif
++static inline int psg_level( Sms_Apu const& a )
++{
++	int m = 0;
++	for ( int i = 0; i < Sms_Apu::osc_count; i++ ) { int l = a.osc_level( i ); if ( l > m ) m = l; }
++	return m;
++}
++
++int Vgm_Emu::voice_levels( int* out, int max )
++{
++	int v [8] = { 0 }, n;
++	if ( !uses_fm )
++	{
++		n = Sms_Apu::osc_count;
++		for ( int i = 0; i < n; i++ )
++		{
++			v [i] = psg[0].osc_level( i );
++			if ( psg_dual && psg[1].osc_level( i ) > v [i] ) v [i] = psg[1].osc_level( i );
++		}
++	}
++	else
++	{
++		n = 8;
++		for ( int c = 0; c < 2; c++ )
++		{
++			if ( ym2612[c].enabled() )
++				for ( int i = 0; i < 6; i++ ) { int l = ym2612_level( ym2612[c], i ); if ( l > v [i] ) v [i] = l; }
++			if ( ym2413[c].enabled() )
++				for ( int i = 0; i < 14; i++ )
++				{
++					int l = ym2413[c].level( i ), k = i < 5 ? i : i < 9 ? 5 : 6;
++					if ( l > v [k] ) v [k] = l;
++				}
++		}
++		if ( dac_max > dac_min ) { int l = (dac_max - dac_min) * 128; if ( l > v [6] ) v [6] = l; }
++		v [7] = psg_level( psg[0] );
++		if ( psg_dual && psg_level( psg[1] ) > v [7] ) v [7] = psg_level( psg[1] );
++	}
++	dac_min = 255; dac_max = 0;
++	if ( n > max ) n = max;
++	for ( int i = 0; i < n; i++ ) out [i] = v [i] > 32767 ? 32767 : v [i];
++	return n;
++}
++
+ blargg_err_t Vgm_Emu::start_track_( int track )
+ {
+ 	RETURN_ERR( Classic_Emu::start_track_( track ) );
+@@ -457,6 +510,8 @@
+ 	pcm_data     = pos;
+ 	pcm_pos      = pos;
+ 	dac_amp      = -1;
++	dac_min      = 255;
++	dac_max      = 0;
+ 	vgm_time     = 0;
+ 	if ( get_le32( header().version ) >= 0x150 )
+ 	{
+--- a/gme/Vgm_Emu.h
++++ b/gme/Vgm_Emu.h
+@@ -51,6 +51,9 @@
+ 
+ 	static gme_type_t static_type() { return gme_vgm_type; }
+ 
++	// NimbleZero: see gme_voice_levels
++	int voice_levels( int* out, int max );
++
+ public:
+ 	// deprecated
+ 	using Music_Emu::load;
+--- a/gme/Vgm_Emu_Impl.cpp
++++ b/gme/Vgm_Emu_Impl.cpp
+@@ -109,6 +109,8 @@
+ void Vgm_Emu_Impl::write_pcm( vgm_time_t vgm_time, int amp )
+ {
+ 	blip_time_t blip_time = to_blip_time( vgm_time );
++	if ( amp < dac_min ) dac_min = amp;
++	if ( amp > dac_max ) dac_max = amp;
+ 	int old = dac_amp;
+ 	int delta = amp - old;
+ 	dac_amp = amp;
+--- a/gme/Vgm_Emu_Impl.h
++++ b/gme/Vgm_Emu_Impl.h
+@@ -55,6 +55,7 @@
+ 	byte const* pcm_data;
+ 	byte const* pcm_pos;
+ 	int dac_amp;
++	int dac_min, dac_max; // NimbleZero: PCM range since voice_levels was called
+ 	int dac_disabled; // -1 if disabled
+ 	void write_pcm( vgm_time_t, int amp );
+ 
+--- a/gme/Ym2413_Emu.cpp
++++ b/gme/Ym2413_Emu.cpp
+@@ -9,7 +9,14 @@
+ 
+ #define opll ((OPLL*&) opll_)
+ 
+-Ym2413_Emu::Ym2413_Emu() { opll = 0; }
++Ym2413_Emu::Ym2413_Emu() { opll = 0; for ( int i = 0; i < 14; i++ ) peak_ [i] = 0; }
++
++int Ym2413_Emu::level( int i )
++{
++	int p = peak_ [i] * 8; // ch_out is -4096 to 4095
++	peak_ [i] = 0;
++	return p > 32767 ? 32767 : p;
++}
+ 
+ Ym2413_Emu::~Ym2413_Emu()
+ {
+@@ -54,6 +61,11 @@
+ 	{
+ 		int32_t s [2];
+ 		OPLL_calcStereo( opll, s );
++		for ( int c = 0; c < 14; c++ )
++		{
++			int a = opll->ch_out [c] < 0 ? -opll->ch_out [c] : opll->ch_out [c];
++			if ( a > peak_ [c] ) peak_ [c] = a;
++		}
+ 		for ( int i = 0; i < 2; i++ )
+ 		{
+ 			int v = out [i] + s [i]; // added: two chips share the buffer
+--- a/gme/Ym2413_Emu.h
++++ b/gme/Ym2413_Emu.h
+@@ -6,6 +6,7 @@
+ 
+ class Ym2413_Emu  {
+ 	void* opll_; // OPLL from ext/emu2413.h (NimbleZero)
++	int peak_ [14];
+ public:
+ 	Ym2413_Emu();
+ 	~Ym2413_Emu();
+@@ -28,6 +29,9 @@
+ 	typedef short sample_t;
+ 	enum { out_chan_count = 2 }; // stereo
+ 	void run( int pair_count, sample_t* out );
++
++	// NimbleZero: peak of channel i (0-8 melody, 9-13 rhythm) since the last call, 0 to 32767
++	int level( int i );
+ };
+ 
+ #endif
+--- a/gme/Ym2612_Nuked.cpp
++++ b/gme/Ym2612_Nuked.cpp
+@@ -148,6 +148,7 @@
+     /* Channel */
+     Bit16s ch_acc[6];
+     Bit16s ch_out[6];
++    Bit16s ch_peak[6]; // NimbleZero: peak of ch_out since level() was called
+     Bit16s ch_lock;
+     Bit8u ch_lock_l;
+     Bit8u ch_lock_r;
+@@ -1158,6 +1159,10 @@
+     if (op == 0 || test_dac)
+     {
+         chip->ch_out[channel] = chip->ch_acc[channel];
++        {
++            Bit16s a = chip->ch_out[channel] < 0 ? -chip->ch_out[channel] : chip->ch_out[channel];
++            if (a > chip->ch_peak[channel]) chip->ch_peak[channel] = a;
++        }
+     }
+     chip->ch_acc[channel] = sum;
+ }
+@@ -1873,4 +1878,13 @@
+ 	Ym2612_NukedImpl::OPN2_GenerateStreamMix(chip_r, out, pair_count);
+ }
+ 
++int Ym2612_Nuked_Emu::level(int i)
++{
++	Ym2612_NukedImpl::ym3438_t *chip_r = reinterpret_cast<Ym2612_NukedImpl::ym3438_t*>(impl);
++	if ( !chip_r ) return 0;
++	int p = chip_r->ch_peak[i] * 128;   // ch_out is -256 to 255
++	chip_r->ch_peak[i] = 0;
++	return p > 32767 ? 32767 : p;
++}
++
+ #endif /* VGM_YM2612_NUKED */
+--- a/gme/Ym2612_Nuked.h
++++ b/gme/Ym2612_Nuked.h
+@@ -35,6 +35,9 @@
+ 	typedef short sample_t;
+ 	enum { out_chan_count = 2 }; // stereo
+ 	void run( int pair_count, sample_t* out );
++
++	// NimbleZero: peak of channel i since the last call, 0 to 32767
++	int level( int i );
+ };
+ 
+ #endif
+--- a/gme/gme.cpp
++++ b/gme/gme.cpp
+@@ -1,6 +1,9 @@
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ #include "Music_Emu.h"
++#include "Spc_Emu.h"   /* NimbleZero: gme_voice_levels */
++#include "Vgm_Emu.h"
++#include "Gym_Emu.h"
+ 
+ #ifdef GEN_TYPES_H
+ #include "gen_types.h" /* same as gme_types.h but generated by build system */
+@@ -410,6 +413,18 @@
+ int       gme_type_multitrack( gme_type_t t )                       { return t->track_count != 1; }
+ int       gme_multi_channel  ( Music_Emu const* me )                { return me->multi_channel(); }
+ 
++int gme_voice_levels( Music_Emu* me, int levels [], int max )
++{
++	gme_type_t t = me->type();
++	if ( t == gme_spc_type )
++		return static_cast<Spc_Emu*>( me )->voice_levels( levels, max );
++	if ( t == gme_vgm_type || t == gme_vgz_type )
++		return static_cast<Vgm_Emu*>( me )->voice_levels( levels, max );
++	if ( t == gme_gym_type )
++		return static_cast<Gym_Emu*>( me )->voice_levels( levels, max );
++	return 0;
++}
++
+ void      gme_set_equalizer  ( Music_Emu* me, gme_equalizer_t const* eq )
+ {
+ 	Music_Emu::equalizer_t e = me->equalizer();
+--- a/gme/gme.exports
++++ b/gme/gme.exports
+@@ -15,6 +15,7 @@
+ gme_load_m3u
+ gme_load_m3u_data
+ gme_multi_channel
++gme_voice_levels
+ gme_mute_voice
+ gme_mute_voices
+ gme_new_emu
+--- a/gme/gme.h
++++ b/gme/gme.h
+@@ -248,6 +248,11 @@
+  * @since 0.6.3 */
+ BLARGG_EXPORT int gme_multi_channel( Music_Emu const* );
+ 
++/* NimbleZero: how loud each voice has been since the last call, 0 to 32767, for voice
++ * meters.  Fills at most max levels and returns how many voices it filled, or 0 if the
++ * emulator type can't tell (then gme_new_emu_multi_channel gives the voices' output). */
++BLARGG_EXPORT int gme_voice_levels( Music_Emu*, int levels [], int max );
++
+ /******** Advanced file loading ********/
+ 
+ /* Error returned if file type is not supported */

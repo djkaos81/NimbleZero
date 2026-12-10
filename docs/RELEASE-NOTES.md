@@ -1,3 +1,88 @@
+# NimbleZero v0.2.0
+
+Unofficial firmware for the M5Stack Cardputer Zero. Not an M5Stack product.
+Licence of the project's own code: GPL-2.0 (`COPYING`).
+
+**Released 2026-12-10.** Everything below has been tested in the emulator; what has also
+run on a device is marked **(device)**, from the owner's reports on one Cardputer Zero
+with the dev builds of 2026-11-20 to 2026-12-02 and the release candidate v0.2.0-rc1
+(2026-12-08 to 2026-12-10). v0.2.0 is rc1 plus one fix (B36, Store 0.2.9) and documents.
+
+**v0.1.0 cannot update itself: moving to v0.2.0 needs one flash, which erases the whole
+card.** From v0.2.0 on, the device updates itself (Options > System update).
+
+## What is new
+
+### A small base system and the Store
+- The image is a base system: launcher, Options, Wi-Fi, the Store, system tools. Everything
+  else is a package from NimbleZero's own repositories, installed and removed in the Store
+  **(device)**: package set 0.2, about 100 packages.
+- Store with three tabs (NimbleZero apps, M5Stack apps, Dependencies), dependencies shown
+  before installing, version checks as dpkg does them, updates listed before they are
+  applied, one failing package no longer stops the rest **(device)**; downloads resume
+  after a dropped connection; the Store updates itself. Store 0.2.9 fixes updates that
+  left out every package with dependencies (B36; emulator).
+- Packages live on the data partition and are laid over the system at start; the system
+  partition stays read-only.
+- After a system update the launcher says when installed packages have updates.
+
+### System updates
+- **Two system slots**: an update is written to the slot not running, started once on
+  trial, and kept only if it starts; otherwise the device goes back **(device: update from
+  a file)**.
+- Options > System update: online from the project's update index, or from a file.
+
+### Sound, Bluetooth, camera
+- **PipeWire** is the sound service (PulseAudio stays as an alternative package). It fixed
+  Recorder playback and the Cardputer TV sound lag **(device)**. One volume everywhere.
+- **Bluetooth**: switch it on, pair, connect and forget devices in Options > Connections;
+  keyboards (passkey shown on screen), mice, game controllers **(device)**.
+- **Bluetooth audio**: headphones and speakers (SBC, SBC-XQ) become the output when they
+  connect and the sound moves to them; Options > Connections > Sound output chooses by
+  hand **(device)**. Known issue (B30): with Wi-Fi connected it stutters, and pairing and
+  playing are unreliable even with Wi-Fi off.
+- **Camera**: libcamera 0.8, rpicam-apps, picamera2 and OpenCV as packages; M5Stack camera
+  apps work **(device)**.
+
+### M5Stack apps
+- 242 of 333 apps of M5Stack's list of 2026-12-08 can be installed (v0.1.0: 46 of 101).
+  Debian 13 is the target for library names and versions (Python 3.13, ffmpeg 7.1, Noto
+  CJK fonts, pygame, cryptography, Bluetooth, camera, mpv, GStreamer, SDR, network tools,
+  GPIO). `M5-APPS.md` lists them all.
+
+### Screens
+- One style for every screen (the NimbleZero SDK's kit and `STYLE.md`, public under MIT):
+  title bar with Bluetooth, Wi-Fi, battery and clock; tab rows; key symbols in footers.
+- One system font for Latin, Greek and Cyrillic, with Chinese, Japanese and Korean text
+  (display only; Options > East Asian text).
+- Options in three tabs: General, Connections (Wi-Fi switch, Wi-Fi network, country,
+  Bluetooth, Bluetooth devices, Sound output), Services (SSH, SFTP, network time).
+- First start asks for a password and a time zone **(device)**; Video memory setting
+  (64 MB default; the Media Player's GPU decoding needs it) **(device)**.
+- Screenshots with Fn+J, in every app including the Media Player **(device)**.
+
+### Other
+- Toolchain gcc 15.1, glibc 2.41. OpenSSH client (`ssh`, `scp`, `sftp`) in the base;
+  SFTP server; the device answers to `nimblezero.local` (B34: not confirmed).
+- Held keys repeat; the keyboard's F/X/Z/C move without Fn.
+
+## Native apps in the Store
+
+NimbleCommander, Text Editor, Image Viewer, NimbleTerm, Media Player (video, IPTV, music
+and chiptunes), Snake. They are released on their own; the Store has the current versions.
+
+## Known issues
+
+`KNOWN-ISSUES.md`, section "v0.2.0: what does not work".
+
+## Contributors
+
+Public pull requests #1-#3 by emu-commits (Wi-Fi status, the Store's refresh date, the
+apt-get shim's handling of Provides).
+
+
+---
+
 # NimbleZero v0.1.0: first public release
 
 Unofficial firmware for the M5Stack Cardputer Zero. Not an M5Stack product.
@@ -10,6 +95,24 @@ boots, 62 frames/s in the Diagnostics benchmark without display problems, Doom r
 yet run on hardware: the display's no-sync fallback. The repeat of the rc7 failure
 (checklist D) passed on unit 1. Everything else in this file that is not marked as a hardware report comes from
 the emulator, which has no SPI display, Wi-Fi, sound card, battery gauge or network.
+
+## Published 2026-11-20
+
+- Source: `github.com/djkaos81/NimbleZero`, branch `main`, one commit `ec735350` (tag
+  `v0.1.0`), authored as djkaos81; tree without `docs/results/` and `START-HERE.md`. Build
+  inputs identical to private tag `v0.1.0` (2e8e82d9).
+- Release `v0.1.0` (created by the owner in the browser; this build environment may not
+  create releases or tags): the regular image only, as `nimblezero-v0.1.0.img.xz` (owner
+  decision: no `-compat` in the name, minimal image not published), with `.sha256`,
+  manifest, licence manifest, licence archive, `nimblezero-v0.1.0-sources.tar`, the
+  Buildroot tarball, `README-SOURCES.txt`, `SHA256SUMS.txt`.
+- Checked from outside after publishing: fresh clone has the prepared tree; the image
+  downloaded from the release has sha256 `08b0d440...` and unpacks to `75038447...`, the
+  tested image; licence archive and Buildroot tarball match; source archive compared by
+  size and GitHub's reported sha256 (`79cba765...`), not downloaded.
+- `NimbleZero-dependencies` and `NimbleZero-apps`: a README each, nothing else yet.
+- The release text was extended by the owner with more highlights and a "Not done" list;
+  the published text is kept with the release artifacts.
 
 ## v0.1.0 on top of rc11 (owner decisions of 2026-11-20)
 
@@ -45,7 +148,7 @@ the emulator, which has no SPI display, Wi-Fi, sound card, battery gauge or netw
 
 - **libpng**, **libjpeg under the library name Debian programs link** (`libjpeg.so.62`;
   rc9 had the same library as `libjpeg.so.8`) and **SDL2** with its ttf, image and mixer
-  libraries.
+  libraries. The add-ons were part of the SDL2 line I had quoted; say if you meant SDL2 alone.
 - With the same index copy the Store lists **46 of the 101 index apps as installable**
   (rc9: 32, rc8: 18); 55 still need other software.
 - **SDL2 has no display driver in this image.** The ones it could use here need X11,
@@ -67,13 +170,14 @@ the emulator, which has no SPI display, Wi-Fi, sound card, battery gauge or netw
   installable (rc8: 18); 69 still need other software. Most frequent remaining needs in
   the index: `libjpeg62-turbo` (this image has libjpeg-turbo under a different library
   name), `fonts-noto-cjk`, SDL2, `python3-pygame`, systemd, NetworkManager, BlueZ.
-  qrcode, requests and the fonts are small and the same apps ask for them.
+  qrcode, requests and the fonts were not in your list; they are small and the same apps
+  ask for them.
 - **Size:** the installed system is now about 239 MB (rc8: 158 MB, rc7: 102 MB). That is
   above the 200 MB you called slim. Python is 63 MB of it and the fonts 10 MB.
 - **SDK is GPL-2.0** like everything else (was MIT). A program that includes `nzui.h` must
   therefore be distributed under GPL-2.0-compatible terms.
-- **Source archives** for every package are published with the release, with the
-  Buildroot tree.
+- **Source archives** for every package are on your PC in `sources\` (880 MB, checksums
+  verified after the copy), with the Buildroot tree.
 - Everything below describes rc8 and still holds for rc9 unless this section says otherwise.
 
 ## What changed since rc7
@@ -176,8 +280,8 @@ the emulator, which has no SPI display, Wi-Fi, sound card, battery gauge or netw
 Images: the `compat` and `minimal` builds from tag `v0.1.0`. Only the `compat` build is
 published, as `nimblezero-v0.1.0.img.xz` (the file was renamed after testing; its content
 and checksum are those of the tested `nimblezero-compat-v0.1.0` image).
-The reports and logs these results come from (`docs/results/` in the text below) are
-kept by the maintainer and are not part of the public repository.
+Reports: `docs/results/v0.1.0/` (earlier: `rc11/`, `rc10/`, `rc9/`, `rc8/`). Hardware
+measurements of the display path (rc10 + test kit, unit 1): `docs/results/display-kit/`.
 
 v0.1.0 results:
 
@@ -313,7 +417,7 @@ Not verified on hardware:
 - The launcher's clock after choosing a time zone.
 - `compat_systemd` was not rebuilt (still the rc1 build) and is not part of this release.
 
-## Decisions taken while building
+## Decisions taken while building (say if you want them changed)
 
 - The M5 launcher takes over at boot once it is installed, unless Options says otherwise.
 - The Store may install official M5 apps and index apps without a password (through the
@@ -325,7 +429,7 @@ Not verified on hardware:
 - The image carries all licence texts and a manifest in `/usr/share/licenses`.
 - A public release of the image must come with the complete corresponding source: this
   repository at tag `v0.1.0`, Buildroot 2026.02.3, and the source archives Buildroot
-  saved. All three are published with the release. The prebuilt
+  saved. All three are on your PC (`repo\\nimblezero.bundle`, `sources\\`). The prebuilt
   toolchain's sources are published by Bootlin and are not in that folder.
 - Binary-only parts redistributed unmodified under their vendors' terms: Raspberry Pi boot
   firmware (Broadcom / Raspberry Pi licence), the Wi-Fi/Bluetooth firmware and its settings
@@ -334,3 +438,6 @@ Not verified on hardware:
   use with the vendor's hardware; the texts are in the image and in
   `nimblezero-v0.1.0-licences.tar.gz`, to be published next to the download. This is a
   record of what was checked, not legal advice.
+- The private Git history is not public (a device MAC address in old boot logs, session
+  links in commit messages); the public repository has one fresh commit without them. See
+  "Published" above and `PUBLISHING.md`.

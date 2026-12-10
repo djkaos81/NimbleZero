@@ -1,0 +1,3 @@
+C1 damaged package directories: the start checks and repairs the data partition :: cat /run/nz/data-fsck.log | tail -n 6; ls /run/nz | tr '\n' ' '; cat /run/nz/packages-state; [ -e /run/nz/data-repaired ]
+C2 the system works: no "Bad message", programs run, launcher is up :: ls /usr/bin | wc -l; cut -d: -f1 /etc/passwd | head -n1; pidof nz-launcher; dmesg | grep -c -i 'EXT4-fs error'; ls -R /data/packages > /dev/null 2>/tmp/lserr; cat /tmp/lserr | head -n3; pidof nz-launcher > /dev/null && [ ! -s /tmp/lserr ] && [ "$(dmesg | grep -c -i 'EXT4-fs error')" = 0 ]
+C3 what is left of the packages :: dpkg --audit 2>&1 | head -n 6; dpkg -l 'nz-*' 2>/dev/null | grep -c '^ii'; ls /data/lost+found | wc -l; ffmpeg -version 2>&1 | head -n1 | cut -c1-40; true

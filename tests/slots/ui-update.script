@@ -1,0 +1,43 @@
+# Options > System update on the emulated screen (run with tests/qemu-boot.py and the
+# "server" drive of online.script).  The emulated USB keyboard loses the first key after
+# a pause, hence the extra Shift presses.
+the server :: modprobe usb-storage; sleep 5; mkdir -p /mnt && mount -o ro /dev/sda /mnt && echo 'file:///mnt/' > /run/nz/sysupdate-test
+@key shift shift
+@key o
+@sleep 4
+@shot ui-1-options
+Options is open :: pgrep -f 'nz-pick.*Options'
+# Z/C move by a screenful: C goes to the last row, System update is two above it
+@key shift shift
+@key c
+@key shift
+@key f
+@key shift
+@key f
+@sleep 2
+@shot ui-1b-row
+@key shift
+@key ret
+@sleep 5
+@shot ui-2-checking
+@sleep 25
+@shot ui-2-offer
+the new version is offered :: pgrep -f 'nz-pick.*New: '
+@key shift
+@key ret
+@sleep 20
+@shot ui-3-installing
+wait for the install to finish :: i=0; while [ $i -lt 200 ] && ! nz-sysupdate status | grep -q '^pending='; do sleep 3; i=$((i+1)); done; nz-sysupdate status | grep '^pending=B'
+@sleep 8
+@shot ui-4-installed
+restart is offered :: pgrep -f 'nz-pick.*Update installed'
+@key shift
+@key esc
+@sleep 3
+@key shift
+@key ret
+@sleep 8
+@shot ui-5-waiting
+opening it again shows the waiting update with three choices (title "System update"; picture ui-5-waiting) :: pgrep -f 'nz-pick.*-s 2 System update' && nz-sysupdate status | grep '^pending=B'
+@key shift
+@key esc

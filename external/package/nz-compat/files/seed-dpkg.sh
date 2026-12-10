@@ -24,10 +24,21 @@ ver_of() {
 dups=$(grep -v '^#' "$MAP" | cut -d'|' -f1 | tr ',' '\n' | grep . | sort | uniq -d)
 [ -z "$dups" ] || { echo "seed-dpkg: duplicate names in $MAP: $dups" >&2; exit 1; }
 n=0
-while IFS='|' read -r names probe src; do
+# Entries of an earlier run of this script in the same build tree (a name that is no
+# longer registered) must not stay: dpkg warns about every info file without a package.
+rm -f "$T"/var/lib/dpkg/info/*.list "$T"/var/lib/dpkg/info/*.md5sums
+while IFS='|' read -r names probe src claim; do
 	case "$names" in ''|\#*) continue ;; esac
 	[ -e "$T$probe" ] || [ -L "$T$probe" ] || continue
-	v=$(ver_of "$src")
+	# a directory counts only if something is in it (the base image keeps the empty
+	# directories of software that was cut out into packages)
+	# (byte-code caches do not count: they are not the software)
+	if [ -d "$T$probe" ] && [ ! -L "$T$probe" ] && [ -z "$(find "$T$probe" -name __pycache__ -prune -o \( -type f -o -type l \) -print | head -n1)" ]; then continue; fi
+	# a fourth field is the version to state (Debian's, where apps ask for "at least ...");
+	# an @ in it stands for the real version (for Debian's epochs: "1:@")
+	if [ -n "$claim" ]; then
+		case "$claim" in *@*) r=$(ver_of "$src"); v="${claim%%@*}${r}${claim#*@}" ;; *) v=$claim ;; esac
+	else v=$(ver_of "$src"); fi
 	[ -n "$v" ] || { echo "seed-dpkg: no version found for $names ($src)" >&2; exit 1; }
 	name=${names%%,*}; prov=$(echo "$names" | cut -s -d, -f2- | sed 's/,/, /g')
 	{
@@ -38,8 +49,11 @@ while IFS='|' read -r names probe src; do
 		echo "Maintainer: NimbleZero <root@localhost>"
 		echo "Architecture: arm64"
 		echo "Multi-Arch: foreign"
-		echo "Version: ${v}-nz1"
-		[ -z "$prov" ] || echo "Provides: $prov"
+		if [ -n "$claim" ]; then fv=$v; else fv="${v}-nz1"; fi
+		echo "Version: $fv"
+		# versioned, so that "Depends: libasound2 (>= 1.0.18)" is met by the
+		# entry libasound2t64 that provides it (an unversioned Provides never is)
+		[ -z "$prov" ] || echo "Provides: $(echo "$prov" | sed "s/, / (= $fv), /g; s/\$/ (= $fv)/")"
 		echo "Description: provided by the Buildroot firmware (${src#@})"
 		echo " This entry only records that the component exists in the read-only"
 		echo " system image.  It owns no files and cannot be upgraded with dpkg."
@@ -75,8 +89,14 @@ rm -f "$T/etc/dpkg/dpkg.cfg.d/nz-protect"
 } >> "$ST"
 {
 	echo "/."
+	# The directories that the package layer is laid over belong to the system even when
+	# the image has nothing in them (/opt): dpkg removes a directory that only the
+	# departing package owns, and cannot remove a mount point ("cannot remove '/opt':
+	# Read-only file system", hardware report 2026-11-22 when the only package in /opt
+	# was removed).
+	printf '/%s\n' usr etc opt lib bin sbin
 	(sed 's|^|/|' "$LIST"; sed 's|^|/|; s|/[^/]*$||' "$LIST" | awk '{p=$0; while (p != "") {print p; sub(/\/[^\/]*$/, "", p)}}') | LC_ALL=C sort -u
-} > "$T/var/lib/dpkg/info/nz-firmware.list"
+} | LC_ALL=C sort -u > "$T/var/lib/dpkg/info/nz-firmware.list"
 : > "$T/var/lib/dpkg/info/nz-firmware.md5sums"
 rm -f "$LIST"
 

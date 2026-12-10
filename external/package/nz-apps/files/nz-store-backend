@@ -3,106 +3,270 @@
 # nz-store-backend - the root half of the Store (called through nz-admin; the menu
 # itself, nz-store, runs as the unprivileged user).
 #
-# Two sources, both M5Stack's own:
-#   1. the Cardputer Zero app index (the catalogue the M5 Store uses):
-#      https://cardputerzero.github.io/packages  - an APT "Packages" file whose entries
-#      carry an absolute download URL and a SHA-256;
-#   2. M5Stack's official apps, published as releases of github.com/CardputerZero/<repo>
-#      (list: /usr/share/nz/store-official.list); installed like "nz-m5 install <repo>".
-# Nothing is installed from anywhere else: a download URL must start with one of the
-# prefixes below, and index downloads are checked against the SHA-256 from the index.
+# Sources (addresses: nz-store-lib.sh, /etc/nz/store.conf):
+#   1. NimbleZero apps          - NimbleZero-apps repository, a "Packages" index
+#   2. dependencies             - NimbleZero-dependencies repository, a "Packages" index
+#   3. M5Stack's app index      - the catalogue the M5 Store uses (absolute download URLs)
+#   4. M5Stack's official apps  - releases of github.com/CardputerZero/<repo>
+#      (list: /usr/share/nz/store-official.list); installed with "nz-m5 install <repo>",
+#      which is part of the M5Stack app runtime package.
+# Nothing is installed from anywhere else: a download address must start with one of the
+# allowed prefixes, and every index download is checked against the SHA-256 in its index.
+# What an install needs from the dependency repository is worked out here again; the
+# menu's preview is not trusted.
 #
-#   nz-store-backend refresh          download the index, rebuild the catalogue
-#   nz-store-backend install NAME     NAME = package name from the catalogue
-#   nz-store-backend remove NAME
+#   nz-store-backend refresh          download the three lists (the lists stay as they
+#                                     are for a source that cannot be reached)
+#   nz-store-backend upgrade          bring every installed package of the NimbleZero
+#                                     repositories to the version in the lists, together
+#   nz-store-backend install NAME     NAME and everything it needs
+#   nz-store-backend remove NAME      refused while an installed package needs NAME
 set -u
-C=/data/cache/nz-store
-INDEX_URL=https://cardputerzero.github.io/packages/dists/stable/main/binary-arm64/Packages
-[ -s /run/nz/store-test ] && INDEX_URL=$(sed -n 2p /run/nz/store-test)      # test fixture, see below
-OFFICIAL=/usr/share/nz/store-official.list
-ALLOW1=https://github.com/CardputerZero/
-ALLOW2=https://cardputerzero.github.io/
+# A newer Store installed from the repository (package nz-store) takes over from the one
+# the system brought, see nz-store-lib.sh.
+if [ "$(dirname "$(readlink -f "$0")")" != /opt/nz-store ] && [ -x /opt/nz-store/nz-store-backend ] &&
+   dpkg --compare-versions "$(sed -n 1p /opt/nz-store/store-version 2>/dev/null)" gt "$(sed -n 1p /usr/lib/nz/store-version 2>/dev/null)" 2>/dev/null; then
+	exec /opt/nz-store/nz-store-backend "$@"
+fi
+HERE=$(dirname "$(readlink -f "$0")")
+if [ "$HERE" = /opt/nz-store ]; then . $HERE/nz-store-lib.sh; else . /usr/lib/nz/nz-store-lib.sh; HERE=$STORE_BASE; fi
+STORE_VERSION=$(store_ver "$HERE")
+store_conf
+ALLOW_M5_1=https://github.com/CardputerZero/
+ALLOW_M5_2=https://cardputerzero.github.io/
+TEST=; [ -s /run/nz/store-test ] && TEST=$(sed -n 1p /run/nz/store-test)   # emulator fixture, see below
 mkdir -p $C && chmod 755 $C
-US=$(printf '\037')
 fail() { echo "Store: $*" >&2; exit 1; }
 
-build_catalogue() {
-	# one line per package, newest version only:
-	# name, version, size, sha256, url, depends, description - separated by the ASCII unit
-	# separator (octal 037): a tab would not do, the shell's read drops empty tab fields
-	awk 'BEGIN { RS=""; FS="\n"; OFS="\037" }
-	{
-		p=v=s=h=u=d=t=""
-		for (i = 1; i <= NF; i++) {
-			if ($i ~ /^Package: /) p = substr($i, 10)
-			else if ($i ~ /^Version: /) v = substr($i, 10)
-			else if ($i ~ /^Size: /) s = substr($i, 7)
-			else if ($i ~ /^SHA256: /) h = substr($i, 9)
-			else if ($i ~ /^Filename: /) u = substr($i, 11)
-			else if ($i ~ /^Depends: /) d = substr($i, 10)
-			else if ($i ~ /^Description: /) t = substr($i, 14)
-		}
-		gsub(/\037/, " ", t); gsub(/\037/, " ", d)
-		if (p != "" && v != "" && u != "" && h != "") print p, v, s, h, u, d, t
-	}' "$1" | sort -t "$US" -k1,1 > $C/all.tsv
-	: > $C/catalogue.new; prev=; best=
-	while IFS="$US" read -r p v rest; do
-		if [ "$p" != "$prev" ]; then
-			[ -n "$best" ] && printf '%s\n' "$best" >> $C/catalogue.new
-			prev=$p; best="$p$US$v$US$rest"; bv=$v
-		elif dpkg --compare-versions "$v" gt "$bv" 2>/dev/null; then best="$p$US$v$US$rest"; bv=$v
-		fi
-	done < $C/all.tsv
-	[ -n "$best" ] && printf '%s\n' "$best" >> $C/catalogue.new
-	rm -f $C/all.tsv
-	[ -s $C/catalogue.new ] || return 1
-	chmod 644 $C/catalogue.new && mv $C/catalogue.new $C/catalogue.tsv
+# Emulator tests have no network: root may point the Store at a mounted disk by writing
+# its mount path (file:///mnt/...) into /run/nz/store-test, a directory only root can
+# write.  Lists are then read from <path>/deps/Packages, <path>/apps/Packages and
+# <path>/m5/Packages, and every download from <path>/<source>/<file name>.
+if [ -n "$TEST" ]; then
+	case "$TEST" in file:///mnt/|file:///mnt/*/) ;; *) fail "refusing test path $TEST" ;; esac
+	DEPS_URL=${TEST}deps/; APPS_URL=${TEST}apps/; M5_INDEX=${TEST}m5/Packages
+fi
+
+fetch_list() {   # $1 source name, $2 address of Packages, $3 base for relative file names
+	if curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --connect-timeout 8 --max-time 60 -o "$C/$1.new" "$2" 2>/dev/null &&
+	   grep -q '^Package: ' "$C/$1.new"; then
+		catalogue "$C/$1.new" "$3" > "$C/$1.tsv.new" && chmod 644 "$C/$1.tsv.new" && mv "$C/$1.tsv.new" "$C/$1.tsv"
+		rm -f "$C/$1.new"; date +%s > "$C/$1.refreshed"; chmod 644 "$C/$1.refreshed"; sync; return 0   # read by the menu (normal user; PR #2)
+	fi
+	rm -f "$C/$1.new"; return 1
+}
+
+download() {     # $1 source (apps|deps|m5), $2 name -> prints the path of the checked .deb
+	line=$(cat_line "$C/$1.tsv" "$2"); [ -n "$line" ] || fail "$2 is not in the list"
+	ver=$(cat_field "$line" 2); sha=$(cat_field "$line" 4); url=$(cat_field "$line" 5)
+	if [ -n "$TEST" ]; then url="$TEST$1/${url##*/}"
+	else case "$1:$url" in
+		deps:"$DEPS_URL"*|apps:"$APPS_URL"*|m5:"$ALLOW_M5_1"*|m5:"$ALLOW_M5_2"*) ;;
+		*) fail "refusing a download from an address outside the Store's repositories: $url" ;;
+		esac
+	fi
+	f=$C/${2}_${ver}_arm64.deb
+	echo "Downloading $2 $ver..." >&2
+	fetch "$url" "$f.part" || fail "download of $2 failed"
+	if [ "$(sha256sum "$f.part" | cut -d' ' -f1)" != "$sha" ]; then
+		# a kept part that does not belong (an older attempt went wrong): once more from the start
+		rm -f "$f.part"; echo "Downloading $2 $ver again..." >&2
+		fetch "$url" "$f.part" || fail "download of $2 failed"
+		[ "$(sha256sum "$f.part" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$f.part"; fail "the download of $2 does not match the list's checksum; nothing installed"; }
+	fi
+	mv "$f.part" "$f"
+	[ "$(dpkg-deb -f "$f" Package 2>/dev/null)" = "$2" ] || { rm -f "$f"; fail "the file is not the package $2"; }
+	printf '%s\n' "$f"
+}
+
+# A package that brings a service (a start script in /etc/init.d) has it started when it
+# is installed and stopped before it is removed; otherwise only a restart would do that.
+services() {     # $1 package, $2 start|stop
+	dpkg -L "$1" 2>/dev/null | grep '^/etc/init\.d/S' | while IFS= read -r s; do
+		[ -x "$s" ] && "$s" "$2" 2>&1 | sed -n 1,3p
+		# a sound service that has just started takes over the system volume (other services
+		# do not wait for it)
+		case "$2:$s" in start:*pipewire*|start:*pulse*)
+			i=0; while ! pactl info >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.2; i=$((i+1)); done; nz-admin apply-volume 2>/dev/null ;;
+		esac
+	done
+	# a plugin or setting for a running PipeWire (Bluetooth audio): PipeWire starts again
+	# to load it
+	if [ "$2" = start ] && [ "$1" != nz-pipewire ] && [ -x /etc/init.d/S50pipewire ] && pidof wireplumber >/dev/null &&
+	   dpkg -L "$1" 2>/dev/null | grep -q '^/usr/lib/spa-0\.2/.\|^/usr/share/wireplumber/.'; then
+		/etc/init.d/S50pipewire restart 2>&1 | sed -n 1,2p
+		i=0; while ! pactl info >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.2; i=$((i+1)); done; nz-admin apply-volume 2>/dev/null
+	fi
 }
 
 case "${1:-}" in
 refresh)
-	echo "Downloading the app index..."
-	curl -fsSL --connect-timeout 15 --max-time 120 -o $C/Packages.new "$INDEX_URL" || fail "the app index could not be downloaded (is Wi-Fi connected?)"
-	grep -q '^Package: ' $C/Packages.new || fail "the downloaded index is not a package list"
-	mv $C/Packages.new $C/Packages
-	build_catalogue $C/Packages || fail "the index contains no usable entries"
-	date +%s > $C/refreshed && chmod 644 $C/refreshed      # read by the menu (normal user)
-	echo "$(wc -l < $C/catalogue.tsv) apps in the index."
+	# a Store installed from the repository that the system's own has caught up with
+	# (after a system update): removed, the system's is used again
+	if [ -e $STORE_PKG/store-version ] && ! newer "$(store_ver $STORE_PKG)" "$(store_ver $STORE_BASE)"; then
+		dpkg -P nz-store >/dev/null 2>&1
+	fi
+	ok=0
+	fetch_list deps "${DEPS_URL}Packages" "$DEPS_URL" && ok=1 || echo "Dependencies: list not available"
+	fetch_list apps "${APPS_URL}Packages" "$APPS_URL" && ok=1 || echo "NimbleZero apps: list not available"
+	fetch_list m5 "$M5_INDEX" "" && ok=1 || echo "M5Stack apps: list not available"
+	[ $ok = 1 ] || fail "no list could be downloaded (is Wi-Fi connected?)"
+	;;
+upgrade)
+	# Installs what upgrade_plan lists.  One package that cannot be had or would be refused
+	# does not stop the others: it is left out, together with whatever needs it, and named
+	# at the end ("Not updated: ...").  Exit status: 0 all done, 3 some left out, 1 none done.
+	P=$(mktemp -d /tmp/nz-upgrade.XXXXXX) || fail "no temporary directory"
+	trap 'rm -rf "$P"' EXIT
+	upgrade_plan > "$P/plan"
+	[ -s "$P/plan" ] || { echo "Everything is up to date."; exit 0; }
+	: > "$P/skip"; : > "$P/files"
+	skip() { printf '%s\t%s\n' "$1" "$2" >> "$P/skip"; echo "Leaving out $1: $2"; }
+	while IFS="$TAB" read -r n _ listed src _ _; do
+		f=$(download "$src" "$n" 2> "$P/err") || { skip "$n" "$(sed -n '$s/^Store: //p' "$P/err")"; continue; }
+		# the guard in front of dpkg: a package with files of the system image is refused
+		if ! dpkg --nz-check "$f" 2> "$P/err" && grep -q "nz guard" "$P/err"; then
+			skip "$n" "it contains files of the system image ($(sed -n 2p "$P/err" | sed 's/^ *//'))"
+			rm -f "$f"; continue
+		fi
+		printf '%s\t%s\n' "$n" "$f" >> "$P/files"
+	done < "$P/plan"
+	# what needs a package that is left out stays as it is too (by name or what it provides).
+	# Not "grep -Fxf": BusyBox grep with an empty pattern file matches every line, which left
+	# out every package with a Depends line when nothing else was left out (v0.2.0-rc1).
+	while :; do
+		cut -f1 "$P/skip" > "$P/out"
+		for n in $(cut -f1 "$P/out"); do l=$(cat_line "$C/deps.tsv" "$n"); [ -n "$l" ] && cat_field "$l" 7 | tr ',' '\n' | sed 's/^ *//; s/[ (].*//' | grep .; done >> "$P/out"
+		more=0
+		while IFS="$TAB" read -r n f; do
+			grep -q "^$n$TAB" "$P/skip" && continue
+			src=$(awk -F'\t' -v n="$n" '$1==n{print $4}' "$P/plan")
+			needs=$(cat_field "$(cat_line "$C/$src.tsv" "$n")" 6 | tr ',|' '\n\n' | sed 's/^ *//; s/[ (].*//' | awk 'NR==FNR{w[$0];next} $0 in w' "$P/out" - | head -n 1)
+			[ -n "$needs" ] || continue
+			skip "$n" "it needs $needs, which is left out"; rm -f "$f"; more=1
+		done < "$P/files"
+		[ $more = 1 ] || break
+	done
+	files=; names=
+	while IFS="$TAB" read -r n f; do grep -q "^$n$TAB" "$P/skip" || { files="$files $f"; names="$names $n"; }; done < "$P/files"
+	if [ -n "$names" ]; then
+		for n in $names; do services "$n" stop; done
+		echo "Installing $(echo $names | wc -w) packages..."
+		dpkg -i $files > $C/upgrade.log 2>&1 || true      # what failed is found below
+		tail -n 3 $C/upgrade.log
+		rm -f $files
+		for n in $names; do services "$n" start; done
+		sync
+	else
+		: > $C/upgrade.log
+	fi
+	# what did not reach the listed version (dpkg names its errors in the log)
+	nok=0
+	while IFS="$TAB" read -r n _ listed _ _ _; do
+		grep -q "^$n$TAB" "$P/skip" && continue
+		if [ "$(installed_ver "$n")" = "$listed" ]; then nok=$((nok + 1))
+		else skip "$n" "the install failed (see $C/upgrade.log)"; fi
+	done < "$P/plan"
+	total=$(wc -l < "$P/plan")
+	if [ -s "$P/skip" ]; then
+		{ echo; echo "Left out (package, reason):"; cat "$P/skip"; } >> $C/upgrade.log
+		echo "Updated $nok of $total packages."
+		while IFS="$TAB" read -r n why; do
+			t=$(awk -F'\t' -v n="$n" '$1==n{print $6}' "$P/plan"); echo "Not updated: ${t:-$n} - $why"
+		done < "$P/skip"
+		[ $nok -gt 0 ] && exit 3
+		exit 1
+	fi
+	echo "Updated."
 	;;
 install)
 	name=${2:-}; case "$name" in ''|*[!a-z0-9+.-]*) fail "bad package name" ;; esac
-	# official M5Stack app or the M5 launcher: latest GitHub release of its repository
 	repo=$(awk -F'|' -v n="$name" '$1==n{print $2}' $OFFICIAL 2>/dev/null)
-	if [ "$name" = applaunch ]; then exec nz-m5 install-launcher; fi
-	if [ -n "$repo" ]; then exec nz-m5 install "$repo"; fi
-	[ -s $C/catalogue.tsv ] || fail "no app index yet - refresh first"
-	line=$(awk -F'\037' -v n="$name" '$1==n' $C/catalogue.tsv); [ -n "$line" ] || fail "$name is not in the index"
-	ver=$(printf '%s' "$line" | cut -d"$US" -f2); sha=$(printf '%s' "$line" | cut -d"$US" -f4); url=$(printf '%s' "$line" | cut -d"$US" -f5)
-	# test fixture (emulator, no network): root may redirect downloads to a mounted disk by
-	# writing its mount path into /run/nz/store-test, a directory only root can write
-	if [ -s /run/nz/store-test ]; then url="$(sed -n 1p /run/nz/store-test)${url##*/}"
-		case "$url" in file:///mnt/*) ;; *) fail "refusing $url" ;; esac
+	src=; dep=
+	if [ -n "$repo" ]; then src=official; dep=$(m5_depends "")
 	else
-		case "$url" in "$ALLOW1"*|"$ALLOW2"*) ;; *) fail "refusing a download from outside M5Stack's repositories: $url" ;; esac
+		for s in apps deps m5; do
+			line=$(cat_line "$C/$s.tsv" "$name"); [ -n "$line" ] || continue
+			src=$s; dep=$(cat_field "$line" 6); break
+		done
+		[ -n "$src" ] || fail "$name is not in any list"
+		[ "$src" = m5 ] && dep=$(m5_depends "$dep")
 	fi
-	f=$C/${name}_${ver}_arm64.deb
-	echo "Downloading $name $ver..."
-	curl -fL --retry 3 --connect-timeout 15 -o "$f.part" "$url" || { rm -f "$f.part"; fail "download failed"; }
-	[ "$(sha256sum "$f.part" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$f.part"; fail "the download does not match the index checksum; not installed"; }
-	mv "$f.part" "$f"
-	[ "$(dpkg-deb -f "$f" Package 2>/dev/null)" = "$name" ] || { rm -f "$f"; fail "the file is not the package $name"; }
-	echo "Installing..."
-	apt-get install -y "$f"; rc=$?
-	rm -f "$f"
-	[ $rc = 0 ] || fail "$name was not installed"
-	echo "$name $ver installed."
+	# resolve: what "$dep" needs from the dependency repository -> $st, $need
+	resolve() {
+		H=$(mktemp /tmp/nz-have.XXXXXX) || fail "no temporary file"; have_names "$H"
+		p=$(printf '%s\037%s\n' "$name" "$1" | plan "$H" "$C/deps.tsv"); rm -f "$H" "$H.ver"
+		st=$(printf '%s' "$p" | cut -f2); need=$(printf '%s' "$p" | cut -f3); after=$(printf '%s' "$p" | cut -f4)
+	}
+	# then: what the package itself wants (a sound service for the sound client library)
+	then_put() {
+		[ -n "$1" ] || return 0
+		files=
+		for d in $1; do g=$(download deps "$d") || return 1; files="$files $g"; done
+		put $files; r=$?; rm -f $files; return $r
+	}
+	# put: install package files one after the other, starting what they bring
+	put() {
+		for f in "$@"; do
+			n=$(dpkg-deb -f "$f" Package 2>/dev/null)
+			echo "Installing $n..."
+			apt-get install -y "$f" || return 1
+			services "$n" start
+		done
+	}
+	resolve "$dep"
+	kept=
+	if [ "$st" != ok ] && [ "$src" = m5 ] && [ -s "$KEPT/$name.deb" ]; then
+		# the listed version cannot be installed here, but the one that was installed before
+		# has been kept: use it if what it needs can still be had
+		was=$need
+		resolve "$(m5_depends "$(dpkg-deb -f "$KEPT/$name.deb" Depends 2>/dev/null)")"
+		[ "$st" = ok ] || fail "$name cannot be installed; not available: $was"
+		kept=$KEPT/$name.deb
+		echo "The Store's version needs: $was"
+		echo "Installing the kept version $(dpkg-deb -f "$kept" Version) instead."
+	fi
+	[ "$st" = ok ] || fail "$name cannot be installed; not available: $need"
+	files=
+	for d in $need; do f=$(download deps "$d") || exit 1; files="$files $f"; done
+	put $files || { rm -f $files; fail "$name was not installed"; }
+	rm -f $files
+	if [ "$src" = official ]; then
+		# M5Stack's own apps are not in the index: fetch the package (the fetch tool came
+		# with the M5Stack app runtime just now), then give what it asks for the same
+		# treatment as any other app's
+		[ "$name" = applaunch ] && what=launcher || what=$repo
+		f=$(nz-m5 fetch "$what") && [ -s "$f" ] || fail "download of $name failed"
+		resolve "$(m5_depends "$(dpkg-deb -f "$f" Depends 2>/dev/null)")"
+		[ "$st" = ok ] || { rm -f "$f"; fail "$name cannot be installed; not available: $need"; }
+		files=
+		for d in $need; do g=$(download deps "$d") || exit 1; files="$files $g"; done
+		put $files "$f" || { rm -f $files "$f"; fail "$name was not installed"; }
+		rm -f $files "$f"
+	elif [ -n "$kept" ]; then
+		put "$kept" || fail "$name was not installed"
+	else
+		want=$after
+		f=$(download "$src" "$name") || exit 1
+		put "$f" || { rm -f "$f"; fail "$name was not installed"; }
+		then_put "$want" || echo "$name is installed, but not all of: $want"
+		if [ "$src" = m5 ]; then mkdir -p "$KEPT" && mv "$f" "$KEPT/$name.deb.new" && mv "$KEPT/$name.deb.new" "$KEPT/$name.deb"; fi
+		rm -f "$f"
+	fi
+	sync
+	echo "$name installed."
 	;;
 remove)
 	name=${2:-}; case "$name" in ''|*[!a-z0-9+.-]*) fail "bad package name" ;; esac
 	st=$(dpkg-query -W -f='${db:Status-Abbrev}' "$name" 2>/dev/null) || fail "$name is not installed"
 	case "$st" in h*) fail "$name is part of the system and cannot be removed" ;; esac
-	apt-get remove -y "$name" || fail "$name was not removed"
+	users=$(needed_by "$name")
+	[ -z "$users" ] || fail "$name is needed by: $users"
+	services "$name" stop
+	apt-get remove -y "$name" || { services "$name" start; fail "$name was not removed"; }
+	rm -f "$KEPT/$name.deb"
+	sync
 	echo "$name removed."
 	;;
-*) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -1,0 +1,1 @@
+C0 first start after the damage (filesystem not yet marked): layer left out, system up :: cat /run/nz/packages-state; pidof nz-launcher; [ "$(cat /run/nz/packages-state)" = damaged ] && pidof nz-launcher >/dev/null

@@ -1,34 +1,46 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# nz-firstboot - shown once on the LCD, before the launcher: choose a password for the
-# default user "zero".  The password is what SSH and sudo ask for.  Skipping is allowed;
-# SSH then stays off until a password is set (Options > Password).
-# Runs as root on tty1 from nz-console.
+# nz-firstboot - shown once on the LCD, before the launcher: a password for the default
+# user "zero" (what SSH and sudo ask for) and the time zone.  Both can be skipped; SSH then
+# stays off until a password is set (Options > Password), the clock shows UTC.
+# Runs as root on tty1 from nz-console.  Screens of the kit (nz-pick).
 N=/data/etc/nz
+TAB=$(printf '\t')
 mkdir -p $N
-clear 2>/dev/null
-cat <<'EOF'
-Welcome to NimbleZero
+T="Welcome to NimbleZero"
+msg() { nz-pick --message "$T" "$@"; }
 
-Set a password for user "zero".
-It is used for SSH logins and for
-sudo. Without one, SSH stays off.
+password() {
+	while :; do
+		p1=$(nz-pick --secret "$T" "Password for user zero (6 or more)") || return 1
+		[ -n "$p1" ] || return 1
+		[ ${#p1} -ge 6 ] || { msg "Use at least 6 characters."; continue; }
+		p2=$(nz-pick --secret "$T" "The same password again") || return 1
+		[ "$p1" = "$p2" ] && break
+		msg "The two entries differ." "Please type it again."
+	done
+	printf '%s\n' "$p1" | nz-admin set-password --stdin 2>/dev/null
+}
 
-Press Enter alone to skip.
+timezone() {   # the same lists as Options > Time zone
+	Z=/usr/share/zoneinfo
+	R="Etc/UTC America Europe Asia Africa Australia Pacific Atlantic Indian Antarctica"
+	n=$(printf '%s\n' $R | nz-pick "Time zone: region") || return 1
+	r=$(printf '%s\n' $R | sed -n "${n}p")
+	[ "$r" = Etc/UTC ] && { nz-admin set timezone Etc/UTC; return; }
+	L=$( cd $Z/$r 2>/dev/null && find . -type f | sed 's|^\./||' | sort )
+	n=$(printf '%s\n' "$L" | nz-pick "Time zone: $r") || return 1
+	nz-admin set timezone "$r/$(printf '%s\n' "$L" | sed -n "${n}p")"
+}
 
-EOF
-if nz-admin set-password --first; then
+n=$(printf '%s\n' "=Set a password for user \"zero\": SSH logins and sudo ask for it. Without one, SSH stays off." \
+	"Set a password" "Skip${TAB}${TAB}set one later: Options > Password" | nz-pick -s 2 "$T") || n=3
+if [ "$n" = 2 ] && password; then
 	[ "$(cat $N/ssh 2>/dev/null)" = off ] || { echo on > $N/ssh; /etc/init.d/S50dropbear restart >/dev/null 2>&1; }
-	echo
-	echo "SSH is on:  ssh zero@<address>"
-	echo "(Services menu switches it off.)"
-	sleep 4
+	msg "Password set. SSH is on:" "ssh zero@nimblezero.local"
 else
-	echo
-	echo "No password set. SSH is off."
-	echo "Set one later: Options > Password"
-	sleep 3
+	msg "No password set. SSH is off." "Set one later: Options > Password"
 fi
+timezone || msg "The clock shows UTC." "Change it: Options > Time zone"
 [ -e /run/nz/data-volatile ] || : > $N/firstboot-done
-clear 2>/dev/null
 exit 0

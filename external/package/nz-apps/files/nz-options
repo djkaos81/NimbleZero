@@ -3,36 +3,48 @@
 # nz-options - settings menu of the launcher (launcher: Options, or key O).
 # Settings are stored on the data partition (/data/etc/nz) by the nz-admin helper.
 A="sudo -n /usr/sbin/nz-admin"; [ "$(id -u)" = 0 ] && A=/usr/sbin/nz-admin
+# one screen after another: the console is not shown in between (nz-pick), also while a
+# tab gathers its values
+NZ_PICK_KEEP=1; export NZ_PICK_KEEP
 TAB=$(printf '\t')
-pause() { printf '\nPress Enter '; IFS= read -r _; }
+# the kit's screens (nz-pick), no text console: msg TITLE LINE1 [LINE2]; err shows the
+# last line a command wrote; busy shows a screen that stays while the device restarts
+msg() { nz-pick --message "$@"; }
+err() { msg "$1" "$(printf '%s\n' "$2" | sed 's/^nz-[a-z]*: //' | tail -n 1)" "$3"; }
+busy() { NZ_PICK_KEEP=1 nz-pick --progress "$1" "$2" < /dev/null; }
 val() { printf '%s\n' "$S" | sed -n "s/^$1=//p"; }
 pick() { nz-pick "$@"; }   # prints the row number
-ssid() { sed -n 's/^[[:space:]]*ssid="\(.*\)"[[:space:]]*$/\1/p' /data/etc/wpa_supplicant.conf 2>/dev/null | head -n1; }
 secs() { case "$1" in 0) echo never ;; *) [ "$1" -ge 120 ] && echo "$(( $1 / 60 )) min" || echo "$1 s" ;; esac; }
 
+# the row of the value in effect, so that a list opens on it
+near() { awk -v v="$1" -v s="$2" 'BEGIN{ r=int((v+s/2)/s); if (r<1) r=1; print r }'; }
 brightness() {
-	n=$(printf '%s\n' 10% 20% 30% 40% 50% 60% 70% 80% 90% 100% | pick "Brightness") || return
+	b=$(val brightness); max=$(cat /sys/class/backlight/*/max_brightness 2>/dev/null | head -n1)
+	case "$b" in ''|*[!0-9]*) at=10 ;; *) at=$(near $(( b * 100 / ${max:-100} )) 10) ;; esac; [ $at -gt 10 ] && at=10
+	n=$(printf '%s\n' 10% 20% 30% 40% 50% 60% 70% 80% 90% 100% | pick -s $at "Brightness") || return
 	$A set brightness $(( n * 10 ))
 }
 screen_off() {
 	set -- 30 60 120 300 600 1800 0
-	n=$(printf '%s\n' "30 seconds" "1 minute" "2 minutes" "5 minutes" "10 minutes" "30 minutes" "Never" | pick "Screen off after") || return
+	at=3; i=0; for t in "$@"; do i=$((i+1)); [ "$t" = "$(val screen-off)" ] && at=$i; done
+	n=$(printf '%s\n' "30 seconds" "1 minute" "2 minutes" "5 minutes" "10 minutes" "30 minutes" "Never" | pick -s $at "Screen off after") || return
 	eval "$A set screen-off \${$n}"
 }
 volume() {
-	n=$(printf '%s\n' "Mute" 10% 20% 30% 40% 50% 60% 70% 80% 90% 100% | pick "Volume") || return
-	$A set volume $(( (n - 1) * 10 )) || { clear; echo "No volume control was found on the sound card."; pause; }
+	v=$(val volume); v=${v%\%}; case "$v" in ''|*[!0-9]*) at=8 ;; *) at=$(( $(near "$v" 10) + 1 )); [ "$v" -lt 5 ] && at=1 ;; esac; [ $at -gt 11 ] && at=11
+	n=$(printf '%s\n' "Mute" 10% 20% 30% 40% 50% 60% 70% 80% 90% 100% | pick -s $at "Volume") || return
+	$A set volume $(( (n - 1) * 10 )) || msg "Volume" "No volume control was found" "on the sound card."
 }
 country() {
 	L="US United States|CA Canada|GB United Kingdom|DE Germany|FR France|ES Spain|IT Italy|NL Netherlands|SE Sweden|PL Poland|AU Australia|NZ New Zealand|JP Japan|KR South Korea|CN China|TW Taiwan|IN India|BR Brazil|MX Mexico|ZA South Africa|00 World default (most restrictive)|-- Other: type the two-letter code"
 	n=$(printf '%s\n' "$L" | tr '|' '\n' | pick "Wi-Fi country") || return
 	c=$(printf '%s\n' "$L" | tr '|' '\n' | sed -n "${n}p" | cut -c1-2)
 	if [ "$c" = -- ]; then
-		clear; printf 'Two-letter country code (ISO 3166, e.g. CH): '; IFS= read -r c
+		c=$(nz-pick --input "Wi-Fi country" "Two-letter code (ISO 3166, e.g. CH)") || return
 		c=$(printf '%s' "$c" | tr 'a-z' 'A-Z')
 	fi
 	[ -n "$c" ] || return
-	$A set wifi-country "$c" || pause
+	o=$($A set wifi-country "$c" 2>&1) || err "Wi-Fi country" "$o"
 }
 timezone() {
 	Z=/usr/share/zoneinfo
@@ -44,57 +56,351 @@ timezone() {
 	n=$(pick "Time zone: $r" < /tmp/nz-tz.$$) && $A set timezone "$r/$(sed -n "${n}p" /tmp/nz-tz.$$)"
 	rm -f /tmp/nz-tz.$$
 }
+video_memory() {
+	set -- 32 64 128
+	case "$(val video-memory)" in 32) at=1 ;; 128) at=3 ;; *) at=2 ;; esac
+	n=$(printf '%s\n' "32 MB${TAB}${TAB}most memory for programs" "64 MB${TAB}${TAB}standard; video in the media player" "128 MB${TAB}${TAB}for apps that ask for more" | pick -s $at "Video memory") || return
+	eval "v=\${$n}"
+	[ "$v" = "$(val video-memory)" ] && return
+	o=$($A set video-memory "$v" 2>&1) || { err "Video memory" "$o"; return; }
+	n=$(printf '%s\n' "=It is taken from the memory for programs and changes at the next restart." "Restart now" "Later" |
+		pick -s 2 "Video memory: $v MB") || return
+	[ "$n" = 2 ] && { busy "Video memory" "Restarting..."; $A reboot; sleep 30; }
+}
+east_asian() {
+	case "$(val east-asian-text)" in zh-hans) at=2 ;; zh-hant) at=3 ;; ko) at=4 ;; *) at=1 ;; esac
+	n=$(printf '%s\n' "Japanese${TAB}日本語${TAB}also for any text with kana" "Chinese (Simplified)${TAB}简体中文" \
+		"Chinese (Traditional)${TAB}繁體中文" "Korean${TAB}한국어${TAB}Hanja in their Korean form" |
+		pick -s $at "East Asian text" "Enter:choose  Esc:back") || return
+	set -- ja zh-hans zh-hant ko; eval "$A set east-asian-text \${$n}"
+}
 launcher() {
 	n=$(printf '%s\n' "NimbleZero launcher${TAB}${TAB}this launcher" "M5 launcher${TAB}${TAB}M5Stack APPLaunch (install it from the Store)" | pick "Launcher at start") || return
 	if [ $n = 2 ]; then
-		[ "$(val m5-launcher)" = installed ] || { clear; echo "The M5 launcher is not installed."; echo "Install it first: Store > M5 Launcher."; pause; return; }
-		$A set launcher m5; clear; echo "The M5 launcher starts at the next boot."; echo "To come back: SSH in and run"; echo "  sudo nz-admin set launcher native"; pause
+		[ "$(val m5-launcher)" = installed ] || { msg "Launcher at start" "The M5 launcher is not installed." "Install it first: Store > M5 Launcher."; return; }
+		$A set launcher m5
+		msg "Launcher at start" "M5 launcher at next start. To undo:" "sudo nz-admin set launcher native"
 	else $A set launcher native; fi
 }
 about() {
-	clear
 	. /etc/nz-release 2>/dev/null
-	echo "NimbleZero $VERSION ($VARIANT)"
-	echo "Built $BUILD_DATE, Linux $KERNEL"
-	echo "Unofficial firmware for the M5Stack"
-	echo "Cardputer Zero. Not an M5Stack product."
-	echo "Licence: GPL-2.0; other parts under"
-	echo "their own licences: /usr/share/licenses"
-	echo
-	echo "Address : $(ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n1)"
-	echo "Battery : $(cat /sys/class/power_supply/*/capacity 2>/dev/null | head -n1)%"
-	echo "System  : $(df -h / | awk 'END{print $3" used, "$4" free"}')"
-	echo "Data    : $(df -h /data | awk 'END{print $3" used, "$4" free"}')"
-	echo "Memory  : $(free -m | awk '/^Mem/{print $3" MB used of "$2" MB"}')"
-	pause
+	a=$( { ip -4 addr show wlan0; ip -4 addr show scope global; } 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n1)
+	printf '%s\n' \
+		"NimbleZero$TAB$VERSION" \
+		"Built$TAB$BUILD_DATE" \
+		"Linux$TAB$KERNEL" \
+		"Address$TAB${a:-no network}${TAB}for ssh and sftp: zero@ this address" \
+		"Name$TAB$(hostname).local${TAB}the same, where the network finds names (mDNS)" \
+		"Battery$TAB$(c=$(cat /sys/class/power_supply/*/capacity 2>/dev/null | head -n1); echo "${c:+$c %}${c:-no fuel gauge}")" \
+		"System$TAB$(df -h / | awk 'END{print $3" used, "$4" free"}')" \
+		"Data$TAB$(df -h /data | awk 'END{print $3" used, "$4" free"}')" \
+		"Memory$TAB$(free -m | awk '/^Mem/{print $3" of "$2" MB"}')" \
+		"=Unofficial firmware for the M5Stack Cardputer Zero. Not an M5Stack product." \
+		"=Licence GPL-2.0; other parts under their own licences: /usr/share/licenses" |
+		pick -o "About" "Esc:back" >/dev/null
 }
 
-pos=1
-while :; do
-	S=$($A status)
+# System update: what is running, what is waiting, what the server offers.
+sysupdate() {
+	T="System update"
+	U=$($A system status); uv() { printf '%s\n' "$U" | sed -n "s/^$1=//p"; }
+	case "$(uv last)" in failed*) msg "$T" "The last update did not start;" "the previous version is running." ;; esac
+	if [ -n "$(uv pending)" ]; then
+		n=$(printf '%s\n' "=Installed, waiting for a restart: $(uv pending | cut -d' ' -f2-)" "Restart now" "Later" "Forget this update" |
+			pick -s 2 "$T") || return
+		case $n in
+		2) busy "$T" "Restarting into the new version..."; $A system restart; sleep 30 ;;
+		4) o=$($A system cancel 2>&1); err "$T" "${o:-The update was forgotten.}" ;;
+		esac
+		return
+	fi
+	R=/tmp/nz-options.$$; echo 1 > $R.rc
+	{ $A system check > $R.out 2>&1; echo $? > $R.rc; } | nz-pick --progress "$T" "Running: $(uv version)" 2>/dev/null
+	C=$(cat $R.out); rc=$(cat $R.rc); rm -f $R.out $R.rc
+	[ "$rc" = 0 ] || { err "$T" "$C"; return; }
+	new=$(printf '%s\n' "$C" | sed -n 's/^available=//p'); nb=$(printf '%s\n' "$C" | sed -n 's/^bytes=//p')
+	[ -n "$new" ] || { msg "$T" "This is the latest version." "Running: $(uv version)"; return; }
+	n=$(printf '%s\n' "=Running: $(uv version)" "Download and install$TAB$((nb / 1048576)) MB" "Not now" | pick -s 2 "New: $new") || return
+	[ "$n" = 2 ] || return
+	echo 1 > $R.rc
+	{ $A system update 2>&1; echo $? > $R.rc; } | nz-pick --progress "$T" "Keep the device on." 2>/dev/null
+	rc=$(cat $R.rc); rm -f $R.rc
+	if [ "$rc" = 0 ] && [ -n "$($A system status | sed -n 's/^pending=//p')" ]; then
+		n=$(printf '%s\n' "=The running system is not changed until the restart." "Restart now" "Later" | pick -s 2 "Update installed") || return
+		[ "$n" = 2 ] && { busy "$T" "Restarting into the new version..."; $A system restart; sleep 30; }
+	else
+		msg "$T" "The update was not installed." "Nothing was changed; try again later."
+	fi
+}
+
+# Password of "zero": asked on the kit's input screen, handed to nz-admin on its input
+password() {
+	T="Password"; cur=
+	if $A has-password; then cur=$(nz-pick --secret "$T" "Current password") || return; fi
+	p1=$(nz-pick --secret "$T" "New password (6 or more characters)") || return
+	[ -n "$p1" ] || return
+	[ ${#p1} -ge 6 ] || { msg "$T" "Use at least 6 characters." "Nothing was changed."; return; }
+	p2=$(nz-pick --secret "$T" "The new password again") || return
+	[ "$p1" = "$p2" ] || { msg "$T" "The two entries differ." "Nothing was changed."; return; }
+	if $A has-password; then printf '%s\n%s\n' "$cur" "$p1"; else printf '%s\n' "$p1"; fi | $A set-password --stdin 2>/dev/null
+	case $? in
+	0) msg "$T" "Password set." "SSH and sudo ask for it." ;;
+	1) msg "$T" "Wrong current password." "Nothing was changed." ;;
+	*) msg "$T" "The password could not be set." "Nothing was changed." ;;
+	esac
+}
+
+erase() {
+	T="Erase all data"
+	nz-pick --confirm "$T" "Settings, passwords, networks, apps" "and files go at the next start." "erase" || return
+	c=$(nz-pick --input "$T" "Type ERASE to confirm") || return
+	[ "$c" = ERASE ] || { msg "$T" "Nothing was changed."; return; }
+	busy "$T" "Restarting to erase..."
+	o=$($A erase-data --yes 2>&1) || err "$T" "$o"
+}
+
+last() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 1; }
+# the address to reach the device at: Wi-Fi first, then any other network (USB Ethernet),
+# else its mDNS name
+addr() {
+	a=$( { ip -4 addr show wlan0; ip -4 addr show scope global; } 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -n1)
+	echo "${a:-$(hostname).local}"   # the name answers by mDNS once there is a network
+}
+# Bluetooth's service is a package (nz-bluez): offered here when it is missing, installed
+# the way the Store does it (lists first, then the package and what it needs)
+# what the download comes to, nz-bluez and what it needs, from the Store's cached lists
+# (empty when the Store has never fetched them)
+installed() { dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null | grep -qx installed; }
+# what the download comes to for packages $@ and what they need, from the Store's cached
+# lists (empty when the Store has never fetched them)
+pkg_size() (
+	. /usr/lib/nz/nz-store-lib.sh 2>/dev/null && [ -s "$C/deps.tsv" ] || exit 0
+	h=$(mktemp /tmp/nz-have.XXXXXX) || exit 0; have_names "$h"
+	all=$(for p; do printf '%s%s%s\n' "$p" "$US" "$(cat_field "$(cat_line "$C/deps.tsv" "$p")" 6)"; done |
+		plan "$h" "$C/deps.tsv" | awk -F'\t' '$2 == "ok" { print $1, $3, $4 }' | tr ' ' '\n' | grep . | sort -u)
+	rm -f "$h" "$h.ver"
+	for p in $all; do cat_field "$(cat_line "$C/deps.tsv" "$p")" 3; echo; done |
+		awk '{ b += $1 } END { if (b < 1048576) printf "%d KB", (b + 1023) / 1024; else printf "%.1f MB", b / 1048576 }'
+)
+# install packages $3... from the Store, with a question first ($1 title, $2 first line)
+store_get() {
+	t=$1; l1=$2; shift 2
+	sz=$(pkg_size "$@"); q="Download and install it?"; [ -n "$sz" ] && q="Download $sz and install it?"
+	[ $# -gt 1 ] && { q="Download and install them?"; [ -n "$sz" ] && q="Download $sz and install them?"; }
+	nz-pick --confirm "$t" "$l1" "$q" "install" || return 2
+	L=/tmp/nz-options.get.log.$$; echo 1 > /tmp/nz-options.get.rc.$$
+	{ { $A store refresh > /dev/null && for p; do $A store install "$p" || exit 1; done; } 2>&1; echo $? > /tmp/nz-options.get.rc.$$; } |
+		tee "$L" | nz-pick --progress "$t" "Installing"
+	r=$(cat /tmp/nz-options.get.rc.$$); GOT_ERR=$(last "$(cat "$L")"); rm -f "$L" /tmp/nz-options.get.rc.$$
+	return "$r"
+}
+# Bluetooth's service is a package (nz-bluez); with PipeWire, Bluetooth audio comes along
+bt_install() {
+	if installed nz-pipewire; then store_get "Bluetooth" "Bluetooth and its audio: 2 packages." nz-bluez nz-pipewire-bluetooth
+	else store_get "Bluetooth" "Bluetooth needs the package nz-bluez." nz-bluez; fi; r=$?
+	[ $r = 2 ] && return 0
+	if [ $r != 0 ]; then msg "Bluetooth was not installed" "$GOT_ERR"
+	elif out=$($A bluetooth on 2>&1); then msg "Bluetooth is on" "Radio on; apps can use it"
+	else msg "Bluetooth: not switched on" "$(last "$out")"; fi
+}
+audio_install() {
+	if ! installed nz-pipewire; then msg "Bluetooth audio" "Needs PipeWire as the sound service" "(Store > Dependencies)."; return; fi
+	store_get "Bluetooth audio" "Headphones need nz-pipewire-bluetooth." nz-pipewire-bluetooth; r=$?
+	[ $r = 2 ] && return 0
+	if [ $r = 0 ]; then msg "Bluetooth audio is installed" "Add headphones: Sound output"
+	else msg "Bluetooth audio was not installed" "$GOT_ERR"; fi
+}
+
+# ---- Bluetooth devices ----
+# the devices that are paired: rows "name<TAB>state<TAB>address", then the screens
+bt_devices() {
+	BT="Bluetooth devices"; p=1
+	while :; do
+		D=$($A bluetooth devices 2>/dev/null | awk -F'\t' '$2 == "yes"')
+		n=$( { printf 'Add a device...\t\tput the device in pairing mode first\n'
+			printf '%s\n' "$D" | awk -F'\t' 'NF >= 4 { printf "%s\t%s\t%s\n", $4, ($3 == "yes" ? "connected" : "paired"), $1 }'; } |
+			pick -o -s $p "$BT" "↵:choose  ⎋:back") || return
+		p=$n
+		if [ "$n" = 1 ]; then bt_add; continue; fi
+		l=$(printf '%s\n' "$D" | sed -n "$((n - 1))p"); [ -n "$l" ] || continue
+		bt_device "$(printf '%s' "$l" | cut -f1)" "$(printf '%s' "$l" | cut -f4)" "$(printf '%s' "$l" | cut -f3)"
+	done
+}
+# one paired device: $1 address, $2 name, $3 connected (yes/no)
+bt_device() {
+	if [ "$3" = yes ]; then c="Disconnect"; else c="Connect"; fi
+	n=$(printf '%s\n' "=$2" "=$1" "$c" "Forget this device" | pick -s 3 "Bluetooth devices") || return
+	case $n in
+	3)	if [ "$3" = yes ]; then o=$($A bluetooth disconnect "$1" 2>&1) && msg "$2" "Disconnected" || err "$2" "$o"
+		else bt_connect "$1" "$2"; fi ;;
+	4)	nz-pick --confirm "Bluetooth devices" "Forget $2?" "It must be paired again to be used." "forget" || return
+		o=$($A bluetooth remove "$1" 2>&1) && msg "$2" "Forgotten" || err "$2" "$o" ;;
+	esac
+}
+# connect a paired device: $1 address, $2 name; 0 when connected
+bt_connect() {
+	echo 1 > /tmp/nz-options.bt.$$
+	{ $A bluetooth connect "$1" > /tmp/nz-options.bt.out.$$ 2>&1; echo $? > /tmp/nz-options.bt.$$; } |
+		nz-pick --progress "$2" "Connecting (the device must be on)" 2>/dev/null
+	r=$(cat /tmp/nz-options.bt.$$); rm -f /tmp/nz-options.bt.$$ /tmp/nz-options.bt.out.$$
+	if [ "$r" = 0 ]; then msg "$2" "Connected"; return 0; fi
+	msg "$2" "Not connected" "Is it on and near?"; return 1
+}
+# ---- Sound output ----
+# where sound plays: the outputs in use now (the speaker, connected headphones), the
+# paired audio devices that are not connected (Enter connects them), and adding a new one.
+# A Bluetooth audio device that connects becomes the output by itself (nz-pipewire-
+# bluetooth); here it is chosen by hand.
+sound_output() {
+	if ! installed nz-pipewire-bluetooth; then audio_install; return; fi
+	SO="Sound output"; p=1
+	while :; do
+		O=$($A audio outputs 2>/dev/null)
+		if [ "$(val bluetooth-service)" = yes ] && [ "$(val bluetooth)" = on ]; then
+			D=$($A bluetooth devices 2>/dev/null | awk -F'\t' '$2 == "yes" && $3 != "yes" && $5 == "audio"'); bton=1
+		else D=; bton=; fi
+		n=$( { printf '%s\n' "$O" | awk -F'\t' 'NF >= 3 { printf "%s\t%s\t%s\n", $3, ($2 == "yes" ? "in use" : ""), ($2 == "yes" ? "sound plays here" : "Enter plays here") }'
+			printf '%s\n' "$D" | awk -F'\t' 'NF >= 4 { printf "%s\tpaired\tnot connected; Enter connects\n", $4 }'
+			if [ -n "$bton" ]; then printf 'Add headphones or a speaker...\t\tput it in pairing mode first\n'
+			else printf 'Add headphones or a speaker...\t\tswitch Bluetooth on first\n'; fi; } |
+			pick -o -s $p "$SO" "↵:choose  ⎋:back") || return
+		p=$n
+		no=$(printf '%s\n' "$O" | grep -c .); nd=$(printf '%s\n' "$D" | grep -c .)
+		if [ "$n" -le "$no" ]; then
+			$A audio output "$(printf '%s\n' "$O" | sed -n "${n}p" | cut -f1)" > /dev/null 2>&1 || err "$SO" "Could not switch the output."
+		elif [ "$n" -le $((no + nd)) ]; then
+			l=$(printf '%s\n' "$D" | sed -n "$((n - no))p")
+			if bt_connect "$(printf '%s' "$l" | cut -f1)" "$(printf '%s' "$l" | cut -f4)"; then sleep 2; p=1; fi
+		elif [ -n "$bton" ]; then bt_add; sleep 2; p=1
+		else msg "$SO" "Bluetooth is off." "Switch it on first (Bluetooth row)."; fi
+	done
+}
+# look for devices in pairing mode, choose one, pair it (a keyboard may ask for a number)
+bt_add() {
+	AT="Add a device"; F=/tmp/nz-options.found.$$
+	{ echo "Looking for devices in pairing mode"; $A bluetooth scan 12 > $F 2>/dev/null; } | nz-pick --progress "$AT" "About 12 seconds" 2>/dev/null
+	N=$(awk -F'\t' '$2 != "yes"' $F); rm -f $F
+	if [ -z "$N" ]; then msg "$AT" "No device found." "Put it in pairing mode and try again."; return; fi
+	n=$(printf '%s\n' "$N" | awk -F'\t' '{ printf "%s\t\t%s\n", $4, $1 }' | pick -o "$AT" "↵:pair  ⎋:back") || return
+	l=$(printf '%s\n' "$N" | sed -n "${n}p"); mac=$(printf '%s' "$l" | cut -f1); name=$(printf '%s' "$l" | cut -f4)
+	echo 1 > /tmp/nz-options.bt.$$
+	{ $A bluetooth pair "$mac" 2> /tmp/nz-options.bt.err.$$; echo $? > /tmp/nz-options.bt.$$; } |
+		nz-pick --progress "$name" "Pairing" 2>/dev/null
+	if [ "$(cat /tmp/nz-options.bt.$$)" = 0 ]; then msg "$name" "Paired and ready."
+	else e1=$(grep -v '^[[:space:]]*$' /tmp/nz-options.bt.err.$$ | sed -n 1p); e2=$(grep -v '^[[:space:]]*$' /tmp/nz-options.bt.err.$$ | sed -n 2p)
+		msg "$name" "${e1:-Not paired.}" "$e2"; fi
+	rm -f /tmp/nz-options.bt.$$ /tmp/nz-options.bt.err.$$
+}
+
+# ---- the three tabs ----
+general() {
 	b=$(val brightness); max=$(cat /sys/class/backlight/*/max_brightness 2>/dev/null | head -n1)
 	case "$b" in ''|*[!0-9]*) bt= ;; *) bt="$(( b * 100 / ${max:-100} ))%" ;; esac
 	[ "$(val launcher)" = m5 ] && lt="M5" || lt="NimbleZero"
-	n=$(printf '%s\n' \
+	case "$(val east-asian-text)" in zh-hans) et="Chinese (S)" ;; zh-hant) et="Chinese (T)" ;; ko) et=Korean ;; *) et=Japanese ;; esac
+	vt="$(val video-memory) MB"; va=$(val video-memory-active)
+	[ -n "$va" ] && [ "$va" != "$(val video-memory)" ] && vt="$vt (restart)"
+	printf '%s\n' \
 		"Brightness$TAB$bt" \
 		"Screen off after$TAB$(secs "$(val screen-off)")" \
 		"Volume$TAB$(val volume)" \
-		"Wi-Fi network$TAB$(ssid | cut -c1-14)${TAB}choose, replace or forget a network" \
-		"Wi-Fi country$TAB$(val wifi-country)${TAB}sets the legal channels and power" \
-		"Time zone$TAB$(val timezone | sed 's|.*/||' | cut -c1-14)" \
+		"Time zone$TAB$(val timezone | sed 's|.*/||')" \
+		"East Asian text$TAB$et${TAB}form of Chinese/Japanese/Korean text" \
 		"Launcher at start$TAB$lt" \
+		"Video memory$TAB$vt${TAB}kept for video; changes at a restart" \
 		"Boot log$TAB$(val bootlog)${TAB}nz-logs/ on the boot partition" \
 		"Password$TAB$(val password)${TAB}for SSH and sudo (user zero)" \
-		"Services$TAB$TAB${TAB}SSH server, network time" \
+		"System update$TAB$TAB${TAB}check for a new version" \
 		"About$TAB$TAB${TAB}version, address, storage" \
-		"Erase all data$TAB$TAB${TAB}back to a fresh install" | pick -s $pos "Options" "Enter:change  F/X:move  Esc:back") || exit 0
-	pos=$n
-	case $n in
-	1) brightness ;; 2) screen_off ;; 3) volume ;; 4) $A wifi ;; 5) country ;; 6) timezone ;; 7) launcher ;;
+		"Erase all data$TAB$TAB${TAB}back to a fresh install"
+}
+general_do() {
+	case $1 in
+	1) brightness ;; 2) screen_off ;; 3) volume ;; 4) timezone ;; 5) east_asian ;; 6) launcher ;; 7) video_memory ;;
 	8) [ "$(val bootlog)" = on ] && $A set bootlog off || $A set bootlog on ;;
-	9) clear; $A set-password; pause ;;
-	10) nz-services ;;
-	11) about ;;
-	12) clear; $A erase-data; pause ;;
+	9) password ;; 10) sysupdate ;; 11) about ;; 12) erase ;;
 	esac
+}
+connections() {
+	bts=$(val bluetooth); ws=$(val wifi-saved); wc=$(val wifi-ssid)
+	if [ "$(val wifi)" = off ]; then wv=off; wd="the saved network is kept"
+	elif [ -n "$wc" ]; then wv=on; wd="connected to $wc"
+	elif [ -n "$ws" ]; then wv=on; wd="not connected"
+	else wv=on; wd="no network chosen yet"; fi
+	if [ "$(val bluetooth-service)" = no ]; then bts=off; btd="not installed; Enter installs it"
+	elif [ "$bts" = on ]; then btd="radio on"
+	else btd="radio and service off"; fi
+	if [ "$(val bluetooth-service)" = yes ] && [ "$bts" = on ]; then
+		np=$($A bluetooth devices 2>/dev/null | awk -F'\t' '$2 == "yes"' | grep -c .); bdv="$np paired"; bdd="pair, connect or forget"
+	else bdv=; bdd="switch Bluetooth on first"; fi
+	if installed nz-pipewire-bluetooth; then bav=$(val output); bad="where sound plays; headphones switch by themselves"
+	elif installed nz-pipewire; then bav=Speaker; bad="headphones: Enter installs Bluetooth audio"
+	else bav=Speaker; bad="headphones need PipeWire as the sound service"; fi
+	printf '%s\n' \
+		"Wi-Fi$TAB$wv$TAB$wd" \
+		"Wi-Fi network$TAB${ws:-none}${TAB}choose, replace or forget a network" \
+		"Wi-Fi country$TAB$(val wifi-country)${TAB}sets the legal channels and power" \
+		"Bluetooth$TAB$bts$TAB$btd" \
+		"Bluetooth devices$TAB$bdv$TAB$bdd" \
+		"Sound output$TAB${bav:-Speaker}$TAB$bad"
+}
+connections_do() {
+	case $1 in
+	1)	if [ "$(val wifi)" = off ]; then busy "Wi-Fi" "Switching on"; $A wifi on > /dev/null 2>&1; else $A wifi off; fi ;;
+	2)	if [ "$(val wifi)" = off ]; then msg "Wi-Fi network" "Wi-Fi is off." "Switch it on first (the row above)."
+		else $A wifi; fi ;;
+	3) country ;;
+	4)	if [ "$(val bluetooth-service)" = no ]; then bt_install
+		elif [ "$(val bluetooth)" = on ]; then $A bluetooth off
+		elif ! out=$($A bluetooth on 2>&1); then msg "Bluetooth" "Not switched on" "$(last "$out")"; fi ;;
+	5)	if [ "$(val bluetooth-service)" = yes ] && [ "$(val bluetooth)" = on ]; then bt_devices
+		else msg "Bluetooth devices" "Switch Bluetooth on first."; fi ;;
+	6)	sound_output ;;
+	esac
+}
+services() {
+	if [ "$(val ssh-running)" = yes ]; then sshs=on; sshd="ssh zero@$(addr)"
+	elif [ "$(val password)" = none ]; then sshs=off; sshd="needs a password: General > Password"
+	else sshs=off; sshd="root can never log in; user: zero"; fi
+	sftps=$(val sftp)
+	if [ "$sftps" = off ]; then sftpd="file transfer over SSH, e.g. FileZilla"
+	elif [ "$sshs" = on ]; then sftpd="sftp zero@$(addr)"
+	else sftpd="works while the SSH server is on"; fi
+	printf '%s\n' "SSH server$TAB$sshs$TAB$sshd" \
+		"SFTP (file transfer)$TAB$sftps$TAB$sftpd" \
+		"Clock from the network$TAB$(val ntp)${TAB}now: $(date '+%Y-%m-%d %H:%M')" \
+		"Set the clock now$TAB$TAB${TAB}asks an internet time server"
+}
+services_do() {
+	case $1 in
+	1)	if [ "$(val ssh-running)" = yes ]; then
+			if out=$($A ssh off 2>&1); then msg "SSH server stopped" "It stays off after a restart"
+			else msg "SSH server" "Not stopped" "$(last "$out")"; fi
+		elif out=$($A ssh on 2>&1); then msg "SSH server started" "ssh zero@$(addr)"
+		else msg "SSH server" "Not started" "$(last "$out")"; fi ;;
+	2) [ "$(val sftp)" = on ] && $A sftp off || $A sftp on ;;
+	3) [ "$(val ntp)" = on ] && $A ntp off || $A ntp on ;;
+	4)	echo 1 > /tmp/nz-options.ntp.$$
+		{ $A ntp sync 2>&1; echo $? > /tmp/nz-options.ntp.$$; } | nz-pick --progress "Network time" "Asking a time server"
+		if [ "$(cat /tmp/nz-options.ntp.$$)" = 0 ]; then msg "The clock is set" "$(date '+%Y-%m-%d %H:%M')"
+		else msg "The clock was not changed" "No answer from a time server"; fi
+		rm -f /tmp/nz-options.ntp.$$ ;;
+	esac
+}
+
+# Tabs: General, Connections, Services (Tab moves on).  "nz-options --tab N" opens tab N.
+tab=1; [ "${1:-}" = --tab ] && case "${2:-}" in [123]) tab=$2 ;; esac
+pos1=1; pos2=1; pos3=1
+while :; do
+	S=$($A status)
+	case $tab in 1) rows=$(general) ;; 2) rows=$(connections) ;; 3) rows=$(services) ;; esac
+	eval "at=\$pos$tab"
+	n=$(printf '%s\n' "$rows" | pick -o -t -T "General|Connections|Services" -a $tab -s "$at" "Options" "↵:change  ⇥:next  ⎋:back"); r=$?
+	case $r in
+	0) ;;
+	3) tab=$(( tab % 3 + 1 )); continue ;;
+	*) exit 0 ;;
+	esac
+	eval "pos$tab=\$n"
+	case $tab in 1) general_do "$n" ;; 2) connections_do "$n" ;; 3) services_do "$n" ;; esac
 done

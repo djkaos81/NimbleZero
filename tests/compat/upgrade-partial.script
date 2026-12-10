@@ -1,0 +1,41 @@
+# A batch update in which some packages cannot be updated (Store 0.2.4).
+# Fixture disk: make-fixtures-upgrade.sh (run with --usb-drive).
+mount the fixture disk, version 1 of the test packages installed :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh >/dev/null && dpkg -i /mnt/old/*.deb >/dev/null && dpkg-query -W 'nz-up-*'
+G1 the guard's check alone: refuses the bad package, passes a good one, installs nothing :: dpkg --nz-check /mnt/deps/nz-up-lib_2_arm64.deb 2>&1 | grep -q 'nz guard.*nz-up-lib' && dpkg --nz-check /mnt/deps/nz-up-good_2_arm64.deb && dpkg-query -W nz-up-lib | grep -q '	1$'
+P1 the plan: four updates and one new package, the new one first :: su -s /bin/sh zero -c 'nz-store --plan' | tee /tmp/plan; [ $(wc -l < /tmp/plan) = 5 ] && head -n 1 /tmp/plan | grep -q '^nz-up-extra	-	1	deps	' && grep -q '^nz-up-good	1	2	deps	' /tmp/plan && ! grep -q '^nz-up-same' /tmp/plan
+# the launcher sorts by name; the Store is the 7th entry
+@key shift shift
+@key z z z r
+@key x x x x x x
+@sleep 1
+@key ret
+@sleep 30
+@shot up-1-preview
+P2 on starting, the Store lists what will change before asking :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-s|4|Store|' && pid=$(pidof nz-pick) && ls -l /proc/$pid/fd/0
+@key shift
+@key x x x
+@sleep 1
+@shot up-2-preview-list
+@key shift
+@key ret
+@sleep 2
+P3 Enter on a package row changes nothing; the list is shown again :: pidof nz-pick && dpkg-query -W nz-up-good | grep -q '	1$'
+@key shift
+@key f f f f f f f f
+@key ret
+U1 the update runs and reports what was left out :: i=0; while [ $i -lt 60 ] && ! grep -q '^Not updated' /tmp/nz-store.log 2>/dev/null; do sleep 2; i=$((i+1)); done; sleep 4; cat /tmp/nz-store.log; grep -q '^Updated 2 of 5 packages\.$' /tmp/nz-store.log
+@shot up-3-report
+U2 the good package and what it needs are installed :: dpkg-query -W nz-up-good nz-up-extra; dpkg-query -W nz-up-good | grep -q '	2$' && dpkg-query -W nz-up-extra | grep -q '	1$' && grep -qx 'nz-up-good 2' /opt/nz-up-good/VERSION
+U3 the refused one, the one that needs it and the one that could not be downloaded stay at 1 :: for p in nz-up-lib nz-up-app nz-up-gone; do dpkg-query -W $p | grep -q '	1$' || exit 1; done; dpkg -C | grep . && exit 1; true
+U4 each is named with its reason :: grep -q '^Not updated: Bad library - it contains files of the system image (/usr/bin/nz-pick)' /tmp/nz-store.log && grep -q '^Not updated: Up app - it needs nz-up-lib, which is left out' /tmp/nz-store.log && grep -q '^Not updated: Gone app - download of nz-up-gone failed' /tmp/nz-store.log
+U5 the system file is untouched :: [ "$(head -c 4 /usr/bin/nz-pick | od -An -c | tr -d ' ')" = '177ELF' ] && ! dpkg -S /usr/bin/nz-pick 2>/dev/null | grep -q nz-up
+U6 the log keeps dpkg's output and the list of what was left out :: cat /data/cache/nz-store/upgrade.log; grep -q 'Left out' /data/cache/nz-store/upgrade.log && grep -q 'nz-up-lib' /data/cache/nz-store/upgrade.log
+U7 the report screen is the kit's list :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Store|↵:ok'
+@key shift
+@key ret
+@sleep 3
+U8 run again from the command line: nothing could be updated, exit status 1, the same three named :: nz-admin store upgrade > /tmp/up2 2>&1; r=$?; cat /tmp/up2; [ $r = 1 ] && [ $(grep -c '^Not updated' /tmp/up2) = 3 ] && grep -q '^Updated 0 of 3' /tmp/up2
+U9 nothing left to do once the lists match :: dpkg -r nz-up-app nz-up-lib nz-up-gone >/dev/null && nz-admin store upgrade | tail -n 1 | grep -x 'Everything is up to date.'
+@key shift
+@key esc
+@sleep 2

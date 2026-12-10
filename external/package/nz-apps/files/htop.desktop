@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=System monitor
-Comment=htop
+Comment=Processes, memory and CPU
 Exec=htop
 Terminal=true

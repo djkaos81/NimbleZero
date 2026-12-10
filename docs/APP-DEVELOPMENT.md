@@ -20,7 +20,7 @@ proprietary application API.
 mkdir ~/nz-sdk && tar -xzf artifacts/nz-sdk-compat-*.tar.gz -C ~/nz-sdk --strip-components=1
 ~/nz-sdk/relocate-sdk.sh
 export PATH=~/nz-sdk/bin:$PATH
-aarch64-linux-gcc --version    # gcc 14.3, glibc 2.41 sysroot with every library of the image
+aarch64-linux-gcc --version    # gcc 15.1, glibc 2.41 sysroot with every library of the image
 ```
 
 The SDK is Buildroot's standard `make sdk` output: cross gcc/g++, the sysroot with the
@@ -36,7 +36,7 @@ only use libc/libstdc++ (this is how the upstream M5Stack apps run unchanged).
 with `Terminal=true`; the launcher hands it the text console. `htop`, `nano` and the shell in
 the image are exactly this. Mind the 53x21 character screen.
 
-**b) Graphical program with `nzui.h`** (`sdk/nzui/`, GPL-2.0, single header, no dependencies; a program that includes it must be distributed under GPL-2.0-compatible terms):
+**b) Graphical program with `nzui.h`** (the NimbleZero SDK, <https://github.com/djkaos81/NimbleZero-SDK>, MIT, header-only, no dependencies; `sdk/` here is a copy). The SDK's `nzui_kit.h` gives the standard screens of the style guide (`STYLE.md` in the SDK):
 
 ```c
 #define NZUI_IMPLEMENTATION

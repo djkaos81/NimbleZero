@@ -1,0 +1,10 @@
+# The published nz-lib-libgme (0.2.6) installs over this image, and libgme plays a YM2151.
+# Fixture disk (ext4): /gme/ with nz-lib-libgme_0.2.6_arm64.deb from the packages branch,
+# gmetest (tests/compat/gmetest.c built for the target: plays 1 s of a VGM, prints the
+# peak) and two generated VGM files: ym2151.vgm (one YM2151 channel keyed on) and
+# ym2151-keyoff.vgm (the same, key off: the control).  dev24 fails L1 (bug B25).
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && ls /mnt/gme
+L1 the package installs; the guard finds no system file in it :: dpkg -i /mnt/gme/nz-lib-libgme_0.2.6_arm64.deb 2>&1 | tail -n 3; dpkg-query -W nz-lib-libgme | grep -q '0.2.6$' && dpkg -L nz-lib-libgme | grep -qx /usr/lib/libgme.so.0
+L2 the links lead to the library :: readlink -f /usr/lib/libgme.so.0 | grep -x /usr/lib/libgme.so.0.6.5 && [ -s /usr/lib/libgme.so.0.6.5 ]
+L3 a YM2151 VGM plays; the same file with the key off is silent :: cp /mnt/gme/gmetest /tmp/ && /tmp/gmetest /mnt/gme/ym2151.vgm && /tmp/gmetest /mnt/gme/ym2151-keyoff.vgm; [ $? = 2 ]
+L4 removing it leaves no link behind :: dpkg -r nz-lib-libgme >/dev/null && [ ! -e /usr/lib/libgme.so.0 ] && [ ! -L /usr/lib/libgme.so.0 ]

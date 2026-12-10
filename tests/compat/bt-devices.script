@@ -1,0 +1,114 @@
+# Options > Connections > Bluetooth devices: add (scan, pair with a passkey), disconnect,
+# connect, forget.  bluetoothctl is replaced by tests/compat/files/fake-bluetoothctl
+# (no Bluetooth controller in the emulator).  Fixture disk: make-fixtures-resolver.sh.
+nz-bluez from the disk, Bluetooth on, the fake in place of bluetoothctl :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh > /dev/null && nz-admin store install nz-bluez 2>&1 | tail -n 1; nz-admin bluetooth on; cp /mnt/tools/fake-bluetoothctl /tmp/ && mount --bind /tmp/fake-bluetoothctl /usr/bin/bluetoothctl && bluetoothctl devices; nz-admin bluetooth devices; nz-admin status | grep -x 'bluetooth=on'
+H1 the helper: a scan lists what was found, nothing paired :: nz-admin bluetooth scan 1 | tee /tmp/s; [ $(grep -c . /tmp/s) = 2 ] && ! grep -q '	yes	' /tmp/s; rm -rf /tmp/fbt
+P1 pairing, the helper (bluetoothctl 5.79's agent prompts): a legacy keyboard's PIN from autopair is shown :: mkdir -p /tmp/fbt; touch /tmp/fbt/more; nz-admin bluetooth scan 1 > /dev/null; nz-admin bluetooth pair 11:22:33:44:55:03 2>&1 | tee /tmp/p; grep -qx 'Type 093317 on the device, then Enter' /tmp/p && grep -qx Connected /tmp/p
+P2 a legacy keyboard that asks for a PIN gets a random 6-digit one, shown to the user :: nz-admin bluetooth pair 11:22:33:44:55:04 2>&1 | tee /tmp/p; k=$(sed -n 's/^\[answer\] \([0-9]*\)$/\1/p' /tmp/fbt/log | tail -n 1); echo "pin $k"; [ ${#k} = 6 ] && grep -qx "Type $k on the device, then Enter" /tmp/p && grep -qx Connected /tmp/p
+P3 headphones asking yes/no twice are answered twice :: nz-admin bluetooth pair 11:22:33:44:55:02 2>&1 | tee /tmp/p; [ $(grep -c '^\[answer\] yes$' /tmp/fbt/log) = 2 ] && grep -qx Connected /tmp/p
+K1 the device list says what each is: headphones audio, keyboards input :: nz-admin bluetooth devices | tee /tmp/k; grep -q "$(printf '^11:22:33:44:55:02\tyes\t.*\taudio$')" /tmp/k && grep -q "$(printf '^11:22:33:44:55:03\tyes\t.*\tinput$')" /tmp/k
+P4 a cancelled pairing explains itself (the number, then Enter) and leaves a log :: nz-admin bluetooth pair 11:22:33:44:55:05 > /tmp/p 2> /tmp/pe; echo rc=$?; cat /tmp/p /tmp/pe; grep -qx 'Cancelled: was 771205 typed there?' /tmp/pe && [ $(awk '{ if (length > m) m = length } END { print m }' /tmp/pe) -le 38 ] && grep -q 'AuthenticationCanceled' /tmp/nz-bt-pair.log && ls -l /tmp/nz-bt-pair.log | grep -q '^-rw-r--r--'
+P5 a number to compare is shown, a cancel then says to accept on the device; the agent is not registered twice :: nz-admin bluetooth pair 11:22:33:44:55:06 > /tmp/p 2> /tmp/pe; echo rc=$?; cat /tmp/p /tmp/pe; grep -qx 'Accept there if it shows 453374' /tmp/p && grep -qx 'Cancelled: not accepted on the device?' /tmp/pe && ! grep -q '# agent ' /tmp/fbt/log
+P6 the pairing log keeps the last 5 attempts, timed, with what was answered; btmon traced the last one :: for i in 1 2 3; do nz-admin bluetooth pair 11:22:33:44:55:02 > /dev/null 2>&1; done; grep '^====' /tmp/nz-bt-pair.log; [ $(grep -c '^==== ' /tmp/nz-bt-pair.log) = 5 ] && grep -q '^\[+[0-9]*s\] >> yes$' /tmp/nz-bt-pair.log && grep -q '^Wi-Fi: ' /tmp/nz-bt-pair.log && command -v btmon && head -n 3 /tmp/nz-bt-pair.log.btmon && grep -q 'Bluetooth monitor' /tmp/nz-bt-pair.log.btmon; rm -rf /tmp/fbt
+U1 Bluetooth on loads uhid (LE keyboards and mice need /dev/uhid) :: nz-admin bluetooth on; lsmod | grep uhid; [ -e /dev/uhid ]
+W1 Wi-Fi switch: off is kept as a setting and in the status, the saved network stays; on again :: printf 'ctrl_interface=/var/run/wpa_supplicant\nnetwork={\n ssid="Home Net"\n psk="xxxxxxxx"\n}\n' > /data/etc/wpa_supplicant.conf; chmod 600 /data/etc/wpa_supplicant.conf; nz-admin wifi off; nz-admin status | grep '^wifi'; nz-admin status | grep -qx 'wifi=off' && nz-admin status | grep -qx 'wifi-saved=Home Net' && [ -s /data/etc/wpa_supplicant.conf ] && [ "$(stat -c %a /data/etc/nz/wifi)" = 644 ]; nz-admin wifi on; nz-admin status | grep -qx 'wifi=on'
+W2 the network in use comes from iw (readable without root's files) :: printf '#!/bin/sh\necho "Connected to 00:11:22:33:44:55 (on wlan0)"\necho "	SSID: Home Net"\necho "	freq: 2412"\n' > /tmp/fake-iw; chmod +x /tmp/fake-iw; mount --bind /tmp/fake-iw /usr/sbin/iw; nz-admin status | grep -x 'wifi-ssid=Home Net'; r=$?; umount /usr/sbin/iw; [ $r = 0 ]
+S0 the screen stays on for the screens part (the tests above take minutes) :: nz-admin set screen-off 0 && nz-admin status | grep -x screen-off=0
+@key shift
+@sleep 3
+@key shift shift
+@key z z z r
+@key o
+@sleep 6
+@key shift
+@sleep 1
+@key tab
+@sleep 6
+@shot bt-1-connections
+C1 Connections: Wi-Fi, Wi-Fi network, country, Bluetooth on, Bluetooth devices (0 paired) :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|2|' && nz-admin bluetooth devices | grep -c . | grep -x 0
+@key shift
+@key x x x x
+@sleep 1
+@key ret
+@sleep 4
+@shot bt-2-devices-empty
+D1 the device list starts with "Add a device..." :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Bluetooth devices'
+@key shift
+@key ret
+@sleep 10
+@shot bt-3-found
+D2 the scan found the keyboard and the headphones :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Add a device|↵:pair'
+@key shift
+@key ret
+@sleep 3
+@shot bt-4-passkey
+D3 pairing the keyboard shows the passkey to type :: cat /tmp/fbt/log; grep -q 'pair 11:22:33:44:55:01' /tmp/fbt/log
+@sleep 11
+@shot bt-5-paired
+D4 paired, trusted and connected; the message says so :: ls /tmp/fbt; [ -e /tmp/fbt/11:22:33:44:55:01.paired ] && [ -e /tmp/fbt/11:22:33:44:55:01.connected ] && tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Paired and ready'
+@key shift
+@key ret
+@sleep 4
+@shot bt-6-list
+D5 the list shows the keyboard as connected, under the list's own title :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q '|Bluetooth devices|' && nz-admin bluetooth devices; nz-admin bluetooth devices | grep -q '^11:22:33:44:55:01	yes	yes	BT Keyboard	input$'
+@key shift
+@key x
+@key ret
+@sleep 3
+@shot bt-7-device
+@key shift
+@key ret
+@sleep 3
+D6 Disconnect :: [ ! -e /tmp/fbt/11:22:33:44:55:01.connected ] && tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Disconnected'
+@key shift
+@key ret
+@sleep 3
+@key shift
+@key x
+@key ret
+@sleep 3
+@key shift
+@key ret
+@sleep 4
+D7 Connect again :: [ -e /tmp/fbt/11:22:33:44:55:01.connected ]
+@key shift
+@key ret
+@sleep 3
+@key shift
+@key x
+@key ret
+@sleep 3
+@key shift
+@key x
+@key ret
+@sleep 3
+@shot bt-8-forget
+D8 Forget asks first :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '--confirm|Bluetooth devices|Forget BT Keyboard?'
+@key shift
+@key ret
+@sleep 3
+D9 forgotten :: ! grep -q '11:22:33:44:55:01' /tmp/fbt/devices && tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q 'Forgotten'
+@key shift
+@key ret
+@sleep 3
+@shot bt-9-list-after
+@key shift
+@key esc
+@sleep 3
+@key shift
+@sleep 1
+@key tab
+@sleep 2
+@shot bt-10-services-tab
+T1 Tab moves on to Services: SSH, SFTP, clock :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|3|'
+@key shift
+@sleep 1
+@key tab
+@sleep 2
+@shot bt-11-general-tab
+T2 and on to General again :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '-a|1|'
+@key shift
+@key esc
+@sleep 3
+T3 Esc leaves Options :: ! pgrep -f nz-options
+T4 the launcher has no Services entry; nz-services opens the Services tab :: ! grep -l '^Name=Services' $(grep -L '^NoDisplay=true' /usr/share/applications/*.desktop) 2>/dev/null | grep -q .; grep -q 'nz-options --tab 3' /usr/bin/nz-services

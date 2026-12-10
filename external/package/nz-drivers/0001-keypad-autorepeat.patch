@@ -1,0 +1,25 @@
+NimbleZero: switch on the keyboard's key repeat (EV_REP).
+
+The driver supports "keypad,autorepeat" but the overlays do not set it, so a
+held key never repeated on the device.
+
+--- a/modules/CardputerZero/cardputerzero-v5-overlay.dts	2026-11-27 13:13:51.107798488 -0500
++++ b/modules/CardputerZero/cardputerzero-v5-overlay.dts	2026-11-27 13:13:51.115716874 -0500
+@@ -96,6 +96,7 @@
+                     
+                 keypad,num-rows = <5>;
+                 keypad,num-columns = <10>;
++                keypad,autorepeat;      /* NimbleZero: held keys repeat (EV_REP) */
+ 
+                 rest-gpios      = <&m5ioe1 2 1>;
+ 
+--- a/modules/CardputerZero/cardputerzero-v3-overlay.dts	2026-11-27 13:13:51.107772242 -0500
++++ b/modules/CardputerZero/cardputerzero-v3-overlay.dts	2026-11-27 13:13:51.118720977 -0500
+@@ -86,6 +86,7 @@
+                     
+                 keypad,num-rows = <5>;
+                 keypad,num-columns = <10>;
++                keypad,autorepeat;      /* NimbleZero: held keys repeat (EV_REP) */
+ 
+                 rest-gpios      = <&m5ioe1 2 1>;
+ 

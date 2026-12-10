@@ -41,10 +41,10 @@ j mem_total_kb "$(mem MemTotal)"; j mem_free_kb "$(mem MemFree)"; j mem_availabl
 j mem_used_kb "$(( $(mem MemTotal) - $(mem MemAvailable) ))"
 j mem_slab_kb "$(mem Slab)"; j mem_cached_kb "$(mem Cached)"; j mem_kernelstack_kb "$(mem KernelStack)"
 j mem_cma_total_kb "$(mem CmaTotal || echo 0)"
-j userspace_rss_kb "$(awk '/^VmRSS:/{s+=$2} END{print s+0}' /proc/[0-9]*/status 2>/dev/null)"
+j userspace_rss_kb "$(cat /proc/[0-9]*/status 2>/dev/null | awk '/^VmRSS:/{s+=$2} END{print s+0}')"
 j userspace_pss_kb "$(cat /proc/[0-9]*/smaps_rollup 2>/dev/null | awk '/^Pss:/{s+=$2} END{print s+0}')"
 # --- processes
-j processes_total "$(ls -d /proc/[0-9]* | wc -l)"
+j processes_total "$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"
 j processes_user "$({ for p in /proc/[0-9]*; do [ -n "$(tr -d '\0' < $p/cmdline)" ] && echo; done; } 2>/dev/null | wc -l)"
 j kernel_modules "$(wc -l < /proc/modules)"
 printf '  "user_process_list": "%s",\n' "$({ for p in /proc/[0-9]*; do c=$(tr '\0' ' ' < $p/cmdline | cut -c1-40 | tr -d '"\\'); [ -n "$c" ] && printf '%s;' "$c"; done; } 2>/dev/null)"

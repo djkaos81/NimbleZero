@@ -1,0 +1,8 @@
+# The Store's update of apps that have a Depends line while nothing is left out (v0.2.0-rc1
+# on the device: every such app was "left out: it needs libc6", because BusyBox grep with
+# an empty pattern file matches every line).  Fixture disk: make-fixtures-depends.sh.
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh
+D1 an older NimbleCommander (Depends: libc6) is installed :: dpkg -i /mnt/extra/nz-commander_0.3.0_arm64.deb 2>&1 | tail -n 1; dpkg-query -W -f='${Version} ${Depends}\n' nz-commander; [ "$(dpkg-query -W -f='${Version}' nz-commander)" = 0.3.0 ]
+D2 the Store offers the newer one :: su -s /bin/sh zero -c '. /usr/lib/nz/nz-store-lib.sh; outdated' | cut -f1-3; su -s /bin/sh zero -c '. /usr/lib/nz/nz-store-lib.sh; outdated' | grep -q '^nz-commander'
+D3 the update installs it; nothing is left out :: nz-admin store upgrade 2>&1 | tail -n 4; cat /data/cache/nz-store/upgrade.log | tail -n 5; [ "$(dpkg-query -W -f='${Version}' nz-commander)" = "$(awk '/^Package: nz-commander$/{f=1} f&&/^Version:/{print $2; exit}' /mnt/apps/Packages)" ] && ! grep -q 'Left out' /data/cache/nz-store/upgrade.log
+D4 the dpkg guard passes an app with no files of the system :: dpkg --nz-check /mnt/apps/nz-snake_*.deb

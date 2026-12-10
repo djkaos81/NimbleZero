@@ -1,0 +1,31 @@
+# The Store's own update from the apps repository (package nz-store, not listed).
+# Fixture disk: make-fixtures-store.sh (the repository has Store 0.2.99).
+mount the fixture disk :: modprobe usb-storage; sleep 6; mkdir -p /mnt && mount -o ro /dev/sda /mnt && mkdir -p /run/nz && echo 'file:///mnt/' > /run/nz/store-test && nz-store-backend refresh
+U1 the system's own Store runs :: su -s /bin/sh zero -c 'nz-store --version'; su -s /bin/sh zero -c 'nz-store --version' | grep -x "$(cat /usr/lib/nz/store-version) /usr/lib/nz"
+U2 the newer Store is in the repository's list but is not shown as an app :: grep -c '^nz-store' /data/cache/nz-store/apps.tsv | grep -x 1 && ! su -s /bin/sh zero -c 'nz-store --list 1' | grep -i 'store'
+U3 it is found as an update of the Store :: su -s /bin/sh zero -c 'nz-store --store-update' | grep -x 0.2.99
+U4 a Store made for a newer system is not offered :: cp /data/cache/nz-store/apps.tsv /tmp/apps.keep && awk -F'\037' -v OFS='\037' '$1 == "nz-store" { $11 = 999999 } { print }' /tmp/apps.keep > /data/cache/nz-store/apps.tsv && [ -z "$(su -s /bin/sh zero -c 'nz-store --store-update')" ]; r=$?; cp /tmp/apps.keep /data/cache/nz-store/apps.tsv; [ $r = 0 ]
+# the launcher sorts by name; the Store is the 7th entry of the base image
+@key shift shift
+@key z z z r
+@key x x x x x x
+@sleep 1
+@key ret
+@sleep 40
+@shot su-1-prompt
+U5 on starting, the Store asks :: tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep 'Esc:later'
+@key shift
+@key ret
+U6 it installs and says so :: i=0; while [ $i -lt 60 ] && ! pgrep -f 'nz-pick --message Store The Store is updated' >/dev/null; do sleep 2; i=$((i+1)); done; pgrep -f 'nz-pick --message Store The Store is updated' && dpkg-query -W nz-store
+@shot su-2-updated
+@key shift
+@key ret
+@sleep 40
+@shot su-3-restarted
+U7 the Store has started again, now the new one, and does not ask again :: pgrep -af 'nz-store' | grep -v pgrep; pgrep -f '/opt/nz-store/nz-store' >/dev/null && tr '\0' '|' < /proc/$(pidof nz-pick)/cmdline | grep -q -- '|-a|1|Store|' && su -s /bin/sh zero -c 'nz-store --version' | grep -x '0.2.99 /opt/nz-store'
+U8 the root half hands over as well :: sh -x /usr/bin/nz-store-backend refresh 2>&1 | grep -c 'exec /opt/nz-store/nz-store-backend' | grep -x 1
+U9 the new Store installs an app (Snake) :: nz-admin store install nz-snake | tail -n 1; dpkg-query -W nz-snake
+@key shift
+@key esc
+@sleep 3
+U10 a system that has caught up (its own Store is 0.2.99 or newer) takes over again; the package is removed :: echo 0.2.99 > /usr/lib/nz/store-version && nz-store-backend refresh >/dev/null && ! dpkg-query -W nz-store 2>/dev/null | grep -q 0.2.99 && [ ! -e /opt/nz-store/nz-store ] && su -s /bin/sh zero -c 'nz-store --version' | grep -x '0.2.99 /usr/lib/nz'

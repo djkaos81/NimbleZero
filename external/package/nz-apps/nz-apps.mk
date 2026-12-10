@@ -20,6 +20,9 @@ define NZ_APPS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/nz-snake $(TARGET_DIR)/usr/bin/nz-snake
 	$(foreach s,nz-wifi nz-netinfo nz-ssh nz-poweroff nz-options nz-services nz-store nz-store-backend,$(INSTALL) -D -m 0755 $(@D)/$(s) $(TARGET_DIR)/usr/bin/$(s)
 	)
+	$(INSTALL) -D -m 0644 $(@D)/nz-store-lib.sh $(TARGET_DIR)/usr/lib/nz/nz-store-lib.sh
+	$(INSTALL) -D -m 0755 $(@D)/nz-update-check $(TARGET_DIR)/usr/lib/nz/nz-update-check
+	$(INSTALL) -D -m 0644 $(@D)/store-version $(TARGET_DIR)/usr/lib/nz/store-version
 	$(INSTALL) -D -m 0644 $(@D)/store-official.list $(TARGET_DIR)/usr/share/nz/store-official.list
 	mkdir -p $(TARGET_DIR)/usr/share/applications
 	$(INSTALL) -m 0644 $(@D)/*.desktop $(TARGET_DIR)/usr/share/applications/

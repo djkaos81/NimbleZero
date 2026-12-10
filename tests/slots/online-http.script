@@ -1,0 +1,11 @@
+# Online update over HTTP, served by Python's http.server inside the emulated device (the
+# same server the hardware test uses on a PC).  Drives: fixture repositories (for
+# Python), update server files.
+find the two drives :: modprobe usb-storage; sleep 6; mkdir -p /mnt /tmp/u; for d in /dev/sda /dev/sdb; do mount -o ro $d /tmp/u 2>/dev/null || continue; if [ -e /tmp/u/update.nzu ]; then echo $d > /tmp/updrive; else echo $d > /tmp/fixdrive; fi; umount /tmp/u; done; mount -o ro $(cat /tmp/fixdrive) /mnt && mount -o ro $(cat /tmp/updrive) /tmp/u && ls /tmp/u
+Python from the Store, then the server :: echo 'file:///mnt/' > /run/nz/store-test; nz-store-backend refresh >/dev/null; nz-admin store install nz-python3 2>&1 | tail -n 1; (cd /tmp/u && python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/http.log 2>&1 &); sleep 8; echo 'http://127.0.0.1:8000/' > /run/nz/sysupdate-test; curl -sI http://127.0.0.1:8000/index | head -n 1 | grep 200
+check over HTTP :: nz-sysupdate check | grep '^available='
+a file missing on the server: clear message, nothing installed :: mkdir -p /tmp/srv && cp /tmp/u/index /tmp/srv/ && (cd /tmp/srv && python3 -m http.server 8001 --bind 127.0.0.1 >/dev/null 2>&1 &); sleep 8; echo 'http://127.0.0.1:8001/' > /run/nz/sysupdate-test; nz-sysupdate download; r=$?; echo 'http://127.0.0.1:8000/' > /run/nz/sysupdate-test; [ $r != 0 ] && ! nz-sysupdate status | grep -q pending
+download over HTTP, check, install :: nz-sysupdate download && nz-sysupdate status | grep '^pending=B' && grep -c 'GET /update.nzu' /tmp/http.log
+@expect-slot 3
+@restart nz-sysupdate restart
+the new version runs; Python from the package still works :: nz-sysupdate status | grep '^running=B' && nz-sysupdate status | grep '^last=ok' && python3 -c 'print("python ok")'

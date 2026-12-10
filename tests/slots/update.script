@@ -1,0 +1,20 @@
+# A system update from a file: installed into slot B, tried once, kept.
+at the start: slot A runs and is the default :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=A' && nz-sysupdate status | grep -q '^default=A' && ! nz-sysupdate status | grep -q firmware=
+the data partition is the seventh, made at this start :: grep '^/dev/mmcblk0p7 /data ext4 rw' /proc/mounts && grep formatted /run/nz/data-format.log && sfdisk -l /dev/mmcblk0 2>/dev/null | tail -4
+something of the user's on the data partition :: echo keep > /data/etc/nz/slot-test && sync
+the update file is on a USB drive :: mkdir -p /mnt && mount -o ro /dev/sda /mnt && ls -la /mnt/update.nzu
+install into the other slot (written, read back, compared) :: nz-sysupdate install /mnt/update.nzu
+installed, waiting: default still A, try B :: nz-sysupdate status; nz-sysupdate status | grep -q '^pending=B' && nz-slot get /dev/mmcblk0p1 | grep -q 'default=2 try=3'
+a second install is refused while one waits :: ! nz-sysupdate install /mnt/update.nzu
+@expect-slot 3
+@restart nz-sysupdate restart
+slot B runs :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=B' && grep -q 'root=/dev/mmcblk0p6 ' /proc/cmdline && grep ' / ext4 ro' /proc/mounts
+the start was confirmed: B is the default now :: ls /run/nz/sysupdate-confirmed && nz-slot get /dev/mmcblk0p1 | grep 'default=3 try=2' && nz-sysupdate status | grep '^last=ok'
+the user's data is still there :: grep keep /data/etc/nz/slot-test && cat /run/nz/packages-state
+@expect-slot 3
+@restart reboot
+after an ordinary restart: still B :: nz-sysupdate status | grep '^running=B'
+the next update goes into slot A :: mkdir -p /mnt && mount -o ro /dev/sda /mnt && nz-sysupdate install /mnt/update.nzu && nz-sysupdate status | grep '^pending=A' && nz-slot get /dev/mmcblk0p1 | grep 'default=3 try=2'
+@expect-slot 2
+@restart nz-sysupdate restart
+slot A runs again, confirmed :: nz-sysupdate status; nz-sysupdate status | grep -q '^running=A' && nz-slot get /dev/mmcblk0p1 | grep 'default=2 try=3'

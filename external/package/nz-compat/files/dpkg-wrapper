@@ -11,14 +11,17 @@
 # later would delete it.  Everything else is passed through unchanged.
 REAL=/usr/libexec/nz/dpkg
 INV=/var/lib/dpkg/info/nz-firmware.list
-check=0
+# "dpkg --nz-check FILE.deb..." runs only this check (the Store uses it before a batch
+# update, to leave out a package that would be refused instead of refusing them all).
+check=0; only=0
+[ "${1:-}" = --nz-check ] && { shift; only=1; check=1; }
 for a; do case "$a" in -i|--install|--unpack|-iR|-Ri|-R|--recursive) check=1 ;; esac; done
 if [ $check = 1 ] && [ -r "$INV" ]; then
 	bad=0
 	for a; do
 		[ -f "$a" ] || { [ -d "$a" ] && set -- "$@" "$a"/*.deb; continue; }
 		case "$a" in *.deb) ;; *) continue ;; esac
-		hits=$(dpkg-deb --fsys-tarfile "$a" 2>/dev/null | tar -t 2>/dev/null | grep -v '/$' | sed 's|^\./|/|; s|^[^/]|/&|' | grep -Fxf - "$INV" | head -n 5)
+		hits=$(dpkg-deb --fsys-tarfile "$a" 2>/dev/null | tar -t 2>/dev/null | grep -v '/$' | sed 's|^\./|/|; s|^[^/]|/&|' | awk 'NR==FNR{w[$0];next} $0 in w' - "$INV" | head -n 5)   # not grep -Fxf: BusyBox matches all with no patterns
 		# shared directories are fine; only regular files / links of the firmware count
 		for h in $hits; do
 			[ -d "$h" ] && [ ! -L "$h" ] && continue
@@ -26,12 +29,23 @@ if [ $check = 1 ] && [ -r "$INV" ]; then
 			echo "  $h" >&2; bad=1
 		done
 	done
-	[ $bad = 0 ] || { echo "dpkg (nz guard): nothing was installed. System files can only change with a new OS image." >&2; exit 1; }
+	[ $bad = 0 ] || { [ $only = 1 ] && exit 1; echo "dpkg (nz guard): nothing was installed. System files can only change with a new OS image." >&2; exit 1; }
 fi
-# The system partition is read-only; anything that is not a pure query runs inside nz-rw.
+[ $only = 1 ] && exit 0
+# The system partition is read-only and stays so: packages go to the data partition, laid
+# over the system (S12nz-data).  Without that layer nothing can be installed or removed.
 ro=0
 for a; do case "$a" in -l|--list|-s|--status|-L|--listfiles|-S|--search|-p|--print-avail|--version|--help|-\?|\
 	--print-architecture|--print-foreign-architectures|--compare-versions|--get-selections|-C|--audit|\
 	-c|--contents|-I|--info|-f|--field|--verify|-V|--assert-*|--validate-*|--predep-package) ro=1 ;; esac; done
 [ $ro = 1 ] && exec "$REAL" "$@"
-exec nz-rw "$REAL" "$@"
+case "$(cat /run/nz/packages-state 2>/dev/null)" in
+on) "$REAL" "$@"; rc=$?
+	# Hand everything to the card before saying "done": the POWER switch leaves the
+	# system half a second, and what is not written by then is lost (and was found to
+	# leave unreadable directories behind, hardware report 2026-11-21).
+	sync; exit $rc ;;
+damaged) echo "dpkg: the installed software on the data partition is damaged and was left out at this start; restart once, then see Options > Erase all data" >&2; exit 1 ;;
+off-*) echo "dpkg: this start runs without installed packages (safe start); nothing can be changed now" >&2; exit 1 ;;
+*) echo "dpkg: the storage for packages is not available; nothing can be installed or removed" >&2; exit 1 ;;
+esac

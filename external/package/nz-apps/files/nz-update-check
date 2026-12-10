@@ -1,0 +1,21 @@
+#!/bin/sh
+# After a system update: are there newer versions of installed packages?  Started by the
+# launcher at each start, in the background, as the launcher's user.  It does something
+# only on the first start of a new system version (SERIAL in /etc/nz-release): it waits for
+# the network, fetches the Store's lists, counts what the Store's update would install and
+# writes the count to $NOTICE, which the launcher shows ("open the Store").  Without a
+# network it tries again at the next start.  A freshly flashed card only records its
+# version (nothing is installed yet).
+NOTICE=${NZ_UPDATE_NOTICE:-/tmp/nz-update-notice}
+S=${HOME:-/home/zero}/.local/state/nz; mkdir -p "$S" 2>/dev/null
+now=$(sed -n 's/^SERIAL=//p' /etc/nz-release 2>/dev/null); [ -n "$now" ] || exit 0
+seen=$(cat "$S/system-serial" 2>/dev/null)
+[ "$seen" = "$now" ] && exit 0
+if [ -z "$seen" ]; then echo "$now" > "$S/system-serial"; exit 0; fi
+# the network: up to three minutes after the start
+i=0; while [ $i -lt ${NZ_UPDATE_WAIT:-90} ] && ! ip route 2>/dev/null | grep -q '^default'; do sleep 2; i=$((i + 1)); done
+sudo -n nz-admin store refresh > /dev/null 2>&1 || exit 0
+n=$(nz-store --plan 2>/dev/null | grep -c .)
+echo "$now" > "$S/system-serial"
+[ "$n" -gt 0 ] 2>/dev/null || exit 0
+echo "$n" > "$NOTICE.new" && mv "$NOTICE.new" "$NOTICE"

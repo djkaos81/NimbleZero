@@ -1,0 +1,173 @@
+From: NimbleZero <https://github.com/djkaos81/NimbleZero>
+Subject: [PATCH] channel muting and output peaks for the voice view of a player
+
+A mute mask and the peak output of each channel since it was last read, in the
+FM, SSG, ADPCM-A and ADPCM-B engines (members nz_mute and nz_peak), for the
+voice meters and voice muting of the NimbleZero Media Player through libgme.
+
+Signed-off-by: NimbleZero <https://github.com/djkaos81/NimbleZero>
+---
+--- a/src/ymfm.h
++++ b/src/ymfm.h
+@@ -316,6 +316,18 @@
+ 	int32_t data[NumOutputs];
+ };
+ 
++// NimbleZero: the peak of what was added to an output since a copy of it was taken
++template<int NumOutputs>
++inline void nz_measure(int32_t &peak, ymfm_output<NumOutputs> const &now, ymfm_output<NumOutputs> const &ref)
++{
++	for (int i = 0; i < NumOutputs; i++)
++	{
++		int32_t d = now.data[i] - ref.data[i];
++		if (d < 0) d = -d;
++		if (d > peak) peak = d;
++	}
++}
++
+ 
+ // ======================> ymfm_wavfile
+ 
+--- a/src/ymfm_fm.h
++++ b/src/ymfm_fm.h
+@@ -345,6 +345,11 @@
+ class fm_engine_base : public ymfm_engine_callbacks
+ {
+ public:
++	// NimbleZero: channels muted (bit n), and the peak output of each channel since it was
++	// last read and cleared
++	uint32_t nz_mute = 0;
++	mutable int32_t nz_peak[32] = { 0 };
++
+ 	// expose some constants from the registers
+ 	static constexpr uint32_t OUTPUTS = RegisterType::OUTPUTS;
+ 	static constexpr uint32_t CHANNELS = RegisterType::CHANNELS;
+--- a/src/ymfm_fm.ipp
++++ b/src/ymfm_fm.ipp
+@@ -1331,6 +1331,7 @@
+ {
+ 	// mask out some channels for debug purposes
+ 	chanmask &= debug::GLOBAL_FM_CHANNEL_MASK;
++	chanmask &= ~nz_mute;   // NimbleZero
+ 
+ 	// mask out inactive channels
+ 	if (!YMFM_DEBUG_LOG_WAVFILES)
+@@ -1352,9 +1353,7 @@
+ 		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+ 			if (bitfield(chanmask, chnum))
+ 			{
+-#if (YMFM_DEBUG_LOG_WAVFILES)
+-				auto reference = output;
+-#endif
++				auto reference = output;   // NimbleZero: for nz_peak
+ 				if (chnum == 6)
+ 					m_channel[chnum]->output_rhythm_ch6(output, rshift, clipmax);
+ 				else if (chnum == 7)
+@@ -1368,6 +1367,7 @@
+ #if (YMFM_DEBUG_LOG_WAVFILES)
+ 				m_wavfile[chnum].add(output, reference);
+ #endif
++				nz_measure(nz_peak[chnum], output, reference);
+ 			}
+ 	}
+ 	else
+@@ -1376,9 +1376,7 @@
+ 		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+ 			if (bitfield(chanmask, chnum))
+ 			{
+-#if (YMFM_DEBUG_LOG_WAVFILES)
+-				auto reference = output;
+-#endif
++				auto reference = output;   // NimbleZero: for nz_peak
+ 				if (m_channel[chnum]->is4op())
+ 					m_channel[chnum]->output_4op(output, rshift, clipmax);
+ 				else
+@@ -1386,6 +1384,7 @@
+ #if (YMFM_DEBUG_LOG_WAVFILES)
+ 				m_wavfile[chnum].add(output, reference);
+ #endif
++				nz_measure(nz_peak[chnum], output, reference);
+ 			}
+ 	}
+ }
+--- a/src/ymfm_ssg.h
++++ b/src/ymfm_ssg.h
+@@ -173,6 +173,10 @@
+ 	// compute sum of channel outputs
+ 	void output(output_data &output);
+ 
++	// NimbleZero: channels muted (bit n), peak of each since last read and cleared
++	uint32_t nz_mute = 0;
++	int32_t nz_peak[3] = { 0 };
++
+ 	// read/write to the SSG registers
+ 	uint8_t read(uint32_t regnum);
+ 	void write(uint32_t regnum, uint8_t data);
+--- a/src/ymfm_ssg.cpp
++++ b/src/ymfm_ssg.cpp
+@@ -224,8 +224,9 @@
+ 				volume |= 1;
+ 		}
+ 
+-		// convert to amplitude
+-		output.data[chan] = s_amplitudes[volume];
++		// convert to amplitude (NimbleZero: muting, peak)
++		output.data[chan] = bitfield(nz_mute, chan) ? 0 : s_amplitudes[volume];
++		if (output.data[chan] > nz_peak[chan]) nz_peak[chan] = output.data[chan];
+ 	}
+ }
+ 
+--- a/src/ymfm_adpcm.h
++++ b/src/ymfm_adpcm.h
+@@ -168,6 +168,10 @@
+ class adpcm_a_engine
+ {
+ public:
++	// NimbleZero: muting, peak output since last read and cleared
++	uint32_t nz_mute = 0;
++	int32_t nz_peak[6] = { 0 };
++
+ 	static constexpr int CHANNELS = adpcm_a_registers::CHANNELS;
+ 
+ 	// constructor
+@@ -368,6 +372,10 @@
+ class adpcm_b_engine
+ {
+ public:
++	// NimbleZero: muting, peak output since last read and cleared
++	uint32_t nz_mute = 0;
++	int32_t nz_peak = 0;
++
+ 	// constructor
+ 	adpcm_b_engine(ymfm_interface &intf, uint32_t addrshift = 0);
+ 
+--- a/src/ymfm_adpcm.cpp
++++ b/src/ymfm_adpcm.cpp
+@@ -324,8 +324,12 @@
+ 
+ 	// compute the output of each channel
+ 	for (int chnum = 0; chnum < CHANNELS; chnum++)
+-		if (bitfield(chanmask, chnum))
++		if (bitfield(chanmask, chnum) && !bitfield(nz_mute, chnum))   // NimbleZero: muting, peak
++		{
++			auto reference = output;
+ 			m_channel[chnum]->output(output);
++			nz_measure(nz_peak[chnum], output, reference);
++		}
+ }
+ 
+ template void adpcm_a_engine::output<1>(ymfm_output<1> &output, uint32_t chanmask);
+@@ -782,8 +786,12 @@
+ template<int NumOutputs>
+ void adpcm_b_engine::output(ymfm_output<NumOutputs> &output, uint32_t rshift)
+ {
+-	// compute the output of each channel
++	// compute the output of each channel (NimbleZero: muting, peak)
++	if (nz_mute)
++		return;
++	auto reference = output;
+ 	m_channel->output(output, rshift);
++	nz_measure(nz_peak, output, reference);
+ }
+ 
+ template void adpcm_b_engine::output<1>(ymfm_output<1> &output, uint32_t rshift);

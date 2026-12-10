@@ -5,7 +5,10 @@
 USER_ARGS=; GLOBAL=0; QUIET=0; PROP=; VALUE=0; ARGS=
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--user) USER_ARGS="--user $(id -u)" ;;
+	--user)	# root (a package's install script) means the user of the screen: a unit that
+		# runs there is restarted as that user, not started a second time as root
+		su_=$(id -u); [ "$su_" != 0 ] || su_=$(id -u zero 2>/dev/null || echo 0)
+		USER_ARGS="--user $su_" ;;
 	--global) GLOBAL=1 ;;
 	-q|--quiet) QUIET=1 ;;
 	--property=*) PROP=${1#--property=} ;;
@@ -22,8 +25,13 @@ rc=0
 case "$VERB" in
 daemon-reload|daemon-reexec|reset-failed|mask|unmask|preset|set-default) ;;
 start|stop|restart|try-restart|reload-or-restart)
+	TRY=0; [ "$VERB" = try-restart ] && TRY=1
 	[ "$VERB" = try-restart ] || [ "$VERB" = reload-or-restart ] && VERB=restart
-	for u; do case "$u" in user@*) continue ;; esac; nz-unit $USER_ARGS "$VERB" "$u" || rc=$?; done ;;
+	for u; do case "$u" in user@*) continue ;; esac
+		# try-restart: only what is running
+		[ $TRY = 0 ] || nz-unit $USER_ARGS is-active "$u" 2>/dev/null || continue
+		nz-unit $USER_ARGS "$VERB" "$u" || rc=$?
+	done ;;
 is-active) for u; do nz-unit $USER_ARGS is-active "$u" || rc=3; done
 	[ $QUIET = 1 ] || { [ $rc = 0 ] && echo active || echo inactive; } ;;
 enable|disable)

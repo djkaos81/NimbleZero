@@ -1,7 +1,12 @@
 #!/bin/sh
 # One-command build for the NimbleZero images.
 #
-#   ./build.sh [VARIANT...]        build images (default: minimal). Variants: minimal compat
+#   ./build.sh [VARIANT...]        build images (default: full). Variants: full (the released
+#                                  base image, v0.2.0 on), minimal, compat (v0.1.0)
+#   full: the build is cut into the base image and the package set with
+#   scripts/make-packages.py (packages in out/full/packages); the image leaves the packaged
+#   files out.  NZ_PREVIOUS=DIR (deps/ and apps/ as published in the packages branches)
+#   keeps the published versions of unchanged packages.
 #   ./build.sh fetch [VARIANT...]  download every source into ./dl (enables offline builds)
 #   ./build.sh sdk [VARIANT]       build the relocatable cross-compilation SDK tarball
 #   NZ_OFFLINE=1 ./build.sh ...    forbid any network access during the build
@@ -18,7 +23,15 @@ OUT="${NZ_OUT_DIR:-$TOP/out}"
 ART="${NZ_ARTIFACTS_DIR:-$TOP/artifacts}"
 MODE=build
 case "${1:-}" in fetch|sdk) MODE=$1; shift ;; esac
-[ $# -gt 0 ] || set -- minimal
+
+# Changes to the pinned Buildroot tree (buildroot-patches/README.md)
+for p in "$TOP"/buildroot-patches/*.patch; do
+	[ -f "$p" ] || continue
+	if git -C "$BR" apply --reverse --check "$p" 2>/dev/null; then continue; fi
+	git -C "$BR" apply "$p" || { echo "build.sh: $p does not apply to $BR" >&2; exit 1; }
+	echo "applied $(basename "$p")"
+done
+[ $# -gt 0 ] || set -- full
 
 if [ ! -d "$BR/.git" ]; then
 	[ "${NZ_OFFLINE:-0}" = 1 ] && { echo "offline: $BR is missing" >&2; exit 1; }
@@ -45,10 +58,21 @@ for v in "$@"; do
 	sdk)   mk "$v" sdk; cp "$OUT/$v"/images/*sdk-buildroot.tar.gz "$ART/nz-sdk-$v-$(uname -m).tar.gz"; echo "SDK: $ART/nz-sdk-$v-$(uname -m).tar.gz" ;;
 	build)
 		NZ_VARIANT="$v" mk "$v"
+		if [ "$v" = full ]; then
+			# base image and package set: cut the build into packages, then build the image
+			# again without the packaged files
+			mk "$v" show-info > "$OUT/$v/show-info.json"
+			rm -rf "$OUT/$v/packages"
+			"$TOP/scripts/make-packages.py" "$OUT/$v" "$OUT/$v/show-info.json" "$TOP/packages/groups.conf" \
+				"$TOP/external/package/nz-compat/files/provided.map" "$(sed -n 's/^NZ_PKGSET=//p' "$TOP/versions.env")" "$OUT/$v/packages" \
+				${NZ_PREVIOUS:+--previous "$NZ_PREVIOUS"}
+			export NZ_BASE_REMOVE="$OUT/$v/packages/packaged-files.txt"
+		fi
 		# licences: collect texts and sources, check them, then rebuild the image so it carries them
 		mk "$v" legal-info >/dev/null
 		"$TOP/scripts/check-licenses.py" "$OUT/$v" --json "$ART/nimblezero-$v.licenses.json"
 		NZ_VARIANT="$v" mk "$v"
+		unset NZ_BASE_REMOVE
 		"$TOP/tests/check-kernel-config.sh" "$OUT/$v"
 		img="$ART/nimblezero-$v.img"
 		cp "$OUT/$v/images/sdcard.img" "$img"

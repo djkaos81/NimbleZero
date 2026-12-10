@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Outputs that come and go (Bluetooth headphones and speakers).  Package
+# nz-pipewire-bluetooth.  Log: /tmp/nz-sink-volume.log
+# - One volume everywhere (owner, 2026-11-22): an output that appears gets the system
+#   volume instead of starting at full volume.
+# - A Bluetooth audio device that connects becomes the output, and what is playing moves
+#   to it (owner, 2026-11-30).  When it goes, PipeWire falls back to the next output (the
+#   speaker) by itself.  Options > Connections > Sound output chooses by hand.
+# - /run/nz/bt-audio exists while a Bluetooth audio device is an output: the title bar
+#   shows the Bluetooth rune in orange (nzui kit).
+PID=/run/nz-sink-volume.pid
+N=/data/etc/nz
+vol() { v=$(cat $N/volume 2>/dev/null); case "$v" in ''|*[!0-9]*) v=80 ;; esac; echo "$v"; }
+mark() {
+	mkdir -p /run/nz
+	if pactl list short sinks 2>/dev/null | cut -f2 | grep -q '^bluez_output\.'; then : > /run/nz/bt-audio
+	else rm -f /run/nz/bt-audio; fi
+}
+use() {          # $1: sink name; it becomes the output and what is playing moves to it
+	pactl set-default-sink "$1" 2>/dev/null || return 1
+	pactl list short sink-inputs 2>/dev/null | cut -f1 | while read -r i; do
+		pactl move-sink-input "$i" "$1" 2>/dev/null; done
+}
+follow() {
+	while :; do
+		# pactl waits here until PipeWire's PulseAudio socket answers; it ends when the
+		# sound service stops, and the loop starts it again
+		( sleep 2; mark ) &                    # the state when the service (re)starts
+		pactl subscribe 2>/dev/null | while read -r l; do
+			case "$l" in
+			*"'new' on sink #"*)
+				id=${l##*#}; v=$(vol)
+				sleep 1                        # let WirePlumber finish setting it up
+				pactl set-sink-volume "$id" "$v%" 2>/dev/null
+				if [ "$v" = 0 ]; then pactl set-sink-mute "$id" 1; else pactl set-sink-mute "$id" 0; fi 2>/dev/null
+				name=$(pactl list short sinks 2>/dev/null | awk -F'\t' -v i="$id" '$1 == i { print $2 }')
+				echo "$(date '+%H:%M:%S') sink $id ($name): volume $v%"
+				case "$name" in bluez_output.*)
+					use "$name" && echo "$(date '+%H:%M:%S') output: $name" ;;
+				esac
+				mark ;;
+			*"'remove' on sink #"*)
+				mark; echo "$(date '+%H:%M:%S') sink ${l##*#} gone; output: $(pactl get-default-sink 2>/dev/null)" ;;
+			esac
+		done
+		sleep 3
+	done
+}
+case "$1" in
+start)	printf 'Starting nz-sink-volume: '
+	[ -e $PID ] && kill -0 "$(cat $PID)" 2>/dev/null && { echo running; exit 0; }
+	# a process of its own, with nothing of the caller's open (the Store reads this
+	# script's output to its end)
+	"$0" follow < /dev/null >> /tmp/nz-sink-volume.log 2>&1 &
+	echo $! > $PID; echo OK ;;
+follow) follow ;;
+stop)	printf 'Stopping nz-sink-volume: '
+	[ -e $PID ] && { p=$(cat $PID); pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; rm -f $PID; }
+	rm -f /run/nz/bt-audio
+	echo OK ;;
+restart) "$0" stop; "$0" start ;;
+*) echo "usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

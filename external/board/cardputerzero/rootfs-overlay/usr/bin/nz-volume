@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# nz-volume - the system volume.  There is one volume on NimbleZero: Options, this
+# command and apps all change the same setting (apps: call this instead of keeping a
+# volume of their own).  Per cent, 0..100, on a scale made for hearing; 0 is mute.
+#   nz-volume            print the volume
+#   nz-volume 60         set it
+#   nz-volume up|down    one step of 10
+#   nz-volume mute       mute, or back to the volume before
+# Prints the resulting volume.  Works for any user (through the settings helper).
+A="sudo -n /usr/sbin/nz-admin"; [ "$(id -u)" = 0 ] && A=/usr/sbin/nz-admin
+case "${1:-get}" in
+get) exec $A get-volume ;;
+up|down|mute) exec $A volume "$1" ;;
+''|*[!0-9]*) sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) $A set volume "$1" && exec $A get-volume ;;
+esac

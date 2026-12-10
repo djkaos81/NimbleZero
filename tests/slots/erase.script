@@ -1,0 +1,5 @@
+# "Erase all data" with the data partition as a logical partition.
+something on the data partition :: echo x > /data/etc/nz/erase-test && sync && nz-growpart --type /dev/mmcblk0 7
+@restart echo ERASE | nz-admin erase-data
+the data partition was made anew; the marker is gone :: cat /run/nz/data-format.log; [ ! -e /data/etc/nz/erase-test ] && grep -q formatted /run/nz/data-format.log && [ "$(nz-growpart --type /dev/mmcblk0 7)" = 83 ] && [ ! -e /boot/nz-reset-data ] && grep ' /data ext4 rw' /proc/mounts
+the slot file was not disturbed :: nz-slot get /dev/mmcblk0p1 | grep 'default=2 try=3' && nz-sysupdate status | grep running=A

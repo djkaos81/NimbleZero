@@ -43,7 +43,7 @@ there without network. (`NZ_OFFLINE=1` has not been exercised end to end yet –
 | Input | Pin | Where |
 |---|---|---|
 | Buildroot | tag 2026.02.3, commit `679b9ead` (checked by `build.sh`) | `versions.env` |
-| Toolchain | Bootlin `aarch64--glibc--stable-2025.08-1` (gcc 14.3.0, glibc 2.41, binutils 2.44), sha256 in Buildroot | Buildroot |
+| Toolchain | Bootlin `aarch64--glibc--bleeding-edge-2025.08-1` (gcc 15.1.0, glibc 2.41, binutils 2.44; stable 2025.08-1 with gcc 14.3.0 until dev21), sha256 in Buildroot | Buildroot |
 | Kernel | `raspberrypi/linux` tag `stable_20261103` = commit `0b417245…` (6.18.60), sha256 in `external/patches/linux/linux.hash` | `configs/fragments/common.frag` |
 | Boot firmware | `raspberrypi/firmware` commit `063bcab6…`, sha256 in Buildroot | Buildroot |
 | Wi-Fi/BT firmware | `LibreELEC/brcmfmac_sdio-firmware-rpi` commit `6596d332…`, sha256 in Buildroot | Buildroot |

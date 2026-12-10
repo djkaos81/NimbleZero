@@ -1,0 +1,5 @@
+# Online update: a download that stopped half-way.
+the server :: modprobe usb-storage; sleep 5; mkdir -p /mnt && mount -o ro /dev/sda /mnt && echo 'file:///mnt/' > /run/nz/sysupdate-test && nz-sysupdate check | grep '^available='
+a part that arrived earlier is continued, not downloaded again :: v=$(nz-sysupdate check | sed -n 's/^available=//p'); mkdir -p /data/cache/sysupdate && head -c 20000000 /mnt/update.nzu > /data/cache/sysupdate/$v.nzu.part && nz-sysupdate download > /tmp/dl.log 2>&1; head -n 3 /tmp/dl.log; ! grep -q -E '^  (0|10|20|30|40|50) %' /tmp/dl.log && grep -q '100 %' /tmp/dl.log && nz-sysupdate status | grep '^pending=B'
+forget it again :: nz-sysupdate cancel
+a part that is wrong fails the checksum and is thrown away; the next try works :: v=$(nz-sysupdate check | sed -n 's/^available=//p'); head -c 20000000 /dev/zero > /data/cache/sysupdate/$v.nzu.part; nz-sysupdate download; r=$?; [ $r != 0 ] && [ -z "$(ls /data/cache/sysupdate)" ] && nz-sysupdate download | tail -n 1 && nz-sysupdate status | grep '^pending=B'

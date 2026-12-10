@@ -7,73 +7,176 @@
 #
 # The root filesystem is mounted read-only, so the power switch (or a flat battery) can
 # cut power at any moment without damaging the system.  Everything that has to survive a
-# reboot lives on the third partition, mounted at /data:
+# reboot lives on the data partition (the last one), mounted at /data:
 #   /data/home, /data/root   bind-mounted over /home and /root
 #   /data/var/lib            bind-mounted over /var/lib (application state)
 #   /data/etc                Wi-Fi configuration, SSH host keys, passwords, settings (nz/)
-#   /data/cache              downloaded packages
+#   /data/cache              downloaded lists and packages (deleted after installing)
+#   /data/packages           installed packages, laid over the system (see packages_overlay)
 # The image ships that partition unformatted; the first boot creates it to fill the card.
 DISK=/dev/mmcblk0
-DEV=/dev/mmcblk0p3
+PART=7
+DEV=/dev/mmcblk0p$PART
 say() { echo "$*" > /dev/tty1 2>/dev/null; }
 
-# First start.  The image ships the data partition empty, a few MiB long, with MBR type
-# DA ("needs formatting").  Grow it to the end of the card (one partition-table write),
-# create the filesystem directly at full size (a second or two: inode tables are
-# initialised lazily), and only then mark the partition 83.  Power can be cut at any
-# point: until the type changes nothing of the user's is on it and the next start simply
-# repeats the job; once it has changed, this code never runs again.
-# (rc3 shipped a small filesystem and resized it online in the background.  That took
-# ~25 s on a 16 GB card and, interrupted by the power switch, left the filesystem
-# inconsistent - hardware report 2026-11-18.)
+# First start.  The image ships the data partition empty, a few MiB long, with type DA
+# ("needs formatting").  Grow it to the end of the card, create the filesystem directly
+# at full size (a second or two: inode tables are initialised lazily), and only then mark
+# the partition 83.  Power can be cut at any point: until the type changes nothing of
+# the user's is on it and the next start simply repeats the job; once it has changed,
+# this code never runs again.
+# Writing an image to the card always leads here: the image carries the partition table
+# with type DA, so a flashed card starts with empty data (owner decision 2026-11-22;
+# versions up to dev7 tried to keep an existing data partition, which depended on what
+# the flashing program left alone).  New versions arrive through the system update,
+# which never touches this partition.
+# "Erase all data" in Options puts an empty file nz-reset-data on the boot partition;
+# the next start sets the type back to DA and comes here too.
 first_start() {
 	say "First start: preparing storage..."
 	{
+		nz-growpart $DISK $PART
 		mke2fs -q -F -t ext4 -b 4096 -L NZDATA -m 1 -E lazy_itable_init=1,lazy_journal_init=1,nodiscard $DEV &&
-		sync && nz-growpart --settype $DISK 3 83 && sync && echo formatted
+		sync && nz-growpart --settype $DISK $PART 83 && sync && echo formatted
 	} >> /run/nz/data-format.log 2>&1
+	if [ -e /boot/nz-reset-data ]; then
+		mount -o remount,rw /boot 2>/dev/null && { rm -f /boot/nz-reset-data; sync; mount -o remount,ro /boot; }
+	fi
 }
 
-# A reflash rewrites the partition table (type DA again) but not the data partition's
-# contents: the image file ends where that partition starts.  If a NimbleZero data
-# filesystem is already there and fits the card, adopt it instead of formatting, so
-# settings and files survive an OS update.  (Labels: NZDATA, or CZDATA from rc7 and
-# earlier.)  To start clean instead, put an empty file "nz-reset-data" on the boot
-# partition - or use Options > Erase all data, which does exactly that.
-existing_fs() {
-	info=$(tune2fs -l $DEV 2>/dev/null) || return 1
-	case "$(echo "$info" | sed -n 's/^Filesystem volume name: *//p')" in NZDATA|CZDATA) ;; *) return 1 ;; esac
-	bc=$(echo "$info" | sed -n 's/^Block count: *//p'); bs=$(echo "$info" | sed -n 's/^Block size: *//p')
-	psz=$(cat /sys/class/block/${DEV##*/}/size 2>/dev/null) || return 1
-	[ -n "$bc" ] && [ -n "$bs" ] && [ $((bc * (bs / 512))) -le "$psz" ]
-}
-adopt_or_format() {
-	nz-growpart $DISK 3 > /run/nz/data-format.log 2>&1
-	if [ -e /boot/nz-reset-data ]; then
-		echo "reset requested (nz-reset-data)" >> /run/nz/data-format.log
-		first_start
-		mount -o remount,rw /boot 2>/dev/null && { rm -f /boot/nz-reset-data; sync; mount -o remount,ro /boot; }
-	elif existing_fs; then
-		say "Keeping your data..."
-		nz-growpart --settype $DISK 3 83 >> /run/nz/data-format.log 2>&1 && sync && echo kept >> /run/nz/data-format.log
-	else
-		first_start
+# Check the data partition before it is mounted.  Costs a few hundredths of a second when
+# the filesystem is in order (e2fsck then only looks at its summary).  When the
+# filesystem carries an error mark, or its journal has to be replayed, e2fsck does the
+# work, with a line on the screen so that the wait does not look like a hang.
+# (Hardware report 2026-11-21: directories written shortly before the POWER switch was
+# used were unreadable at the next start, with the filesystem marked "clean with
+# errors"; every program below the package layer then failed with "Bad message".)
+# Result for later steps: /run/nz/data-repaired exists when something was changed.
+# An empty file "nz-no-fsck" on the boot partition skips the check (diagnostics).
+check_data() {
+	[ -e /boot/nz-no-fsck ] && return 0
+	command -v e2fsck >/dev/null || return 0
+	st=$(tune2fs -l $DEV 2>/dev/null | sed -n 's/^Filesystem state: *//p')
+	[ "$st" = clean ] || say "Checking storage..."
+	e2fsck -p $DEV > /run/nz/data-fsck.log 2>&1; rc=$?
+	if [ $((rc & 4)) != 0 ]; then                 # left uncorrected: repair without questions
+		say "Repairing storage..."
+		e2fsck -fy $DEV >> /run/nz/data-fsck.log 2>&1; rc=$?
 	fi
+	echo "exit $rc (was: $st)" >> /run/nz/data-fsck.log
+	if [ "$st" != clean ] || [ $((rc & 3)) != 0 ]; then
+		: > /run/nz/data-repaired
+		echo "nz-data: data partition checked: state was '$st', e2fsck exit $rc" > /dev/kmsg
+	fi
+}
+
+# Installed packages.
+#
+# The system partition is never made writable.  What a package installs goes to
+# /data/packages/<dir>/upper and is laid over the system directory with an overlay
+# filesystem, so every program finds the files at their usual place.  The package
+# database (/var/dpkg-db) is handled the same way: the image's part describes the
+# system, the data partition's part what was installed later.
+#
+# Off switches (the system then starts exactly as flashed, packages untouched):
+#   nz.safe=1 on the kernel command line, or an empty file "nz-no-packages" on the boot
+#   partition.  Also off when /data is not usable.
+#
+# After a system update (/etc/nz-release differs from the saved copy) the
+# packages meet a system they were not installed on.  rebase() makes sure the new system
+# wins wherever both have a file, see there.
+PK=/data/packages
+PKDIRS="usr etc opt lib bin sbin var/dpkg-db"
+rebase() {
+	old=$(cat $PK/base-id 2>/dev/null | tr -c 'A-Za-z0-9._\n-' '_' | head -c 60)
+	echo "packages: system image changed (was: ${old:-none}), checking installed packages" > /dev/kmsg
+	save=$PK/replaced-$(date +%s)
+	for d in usr etc opt lib bin sbin; do
+		u=$PK/$d/upper; [ -d $u ] || continue
+		# 1. whiteouts hide system files: none may survive (the guard in front of dpkg never
+		#    lets a package own a system file, so a whiteout is a leftover or a manual delete)
+		find $u -type c -exec rm -f {} + 2>/dev/null
+		# 2. a file that the new system also has: the system's copy wins; ours is kept aside
+		( cd $u && find . \( -type f -o -type l \) ) | while IFS= read -r f; do
+			f=${f#./}
+			if [ -e "/$d/$f" ] || [ -L "/$d/$f" ]; then
+				mkdir -p "$save/$d/$(dirname "$f")" && mv "$u/$f" "$save/$d/$f"
+				echo "/$d/$f" >> $PK/rebase-moved
+			fi
+		done
+	done
+	# 3. package database: the system's entries come from the new image, entries of
+	#    installed packages are kept; a file moved aside in step 2 no longer belongs to
+	#    its package (dpkg must never delete the system's copy when the package goes)
+	u=$PK/var/dpkg-db/upper
+	if [ -s $u/status ]; then
+		awk 'BEGIN { RS=""; ORS="\n\n" }
+			FNR == NR { print; if (match($0, /(^|\n)Package: [^\n]*/)) { n = substr($0, RSTART, RLENGTH); sub(/.*Package: /, "", n); sys[n] = 1 }; next }
+			{ n = ""; if (match($0, /(^|\n)Package: [^\n]*/)) { n = substr($0, RSTART, RLENGTH); sub(/.*Package: /, "", n) }
+			  if (n != "" && !(n in sys) && $0 !~ /\nSection: firmware(\n|$)/) print }' \
+			/var/dpkg-db/status $u/status > $u/status.new && mv $u/status.new $u/status
+		rm -f $u/status-old $u/info/nz-firmware.list $u/info/nz-firmware.md5sums
+		if [ -s $PK/rebase-moved ]; then
+			for l in $u/info/*.list; do
+				[ -f "$l" ] || continue
+				grep -vxFf $PK/rebase-moved "$l" > "$l.new"; mv "$l.new" "$l"
+			done
+		fi
+	fi
+	rm -f $PK/rebase-moved
+	rmdir "$save" 2>/dev/null
+	cp /etc/nz-release $PK/base-id.new && mv $PK/base-id.new $PK/base-id
+	: > /run/nz/packages-rebased
+	sync
+}
+packages_overlay() {
+	[ -e /run/nz/data-volatile ] && return 1
+	grep -qw 'nz.safe=1' /proc/cmdline && { echo off-safe > /run/nz/packages-state; return 1; }
+	[ -e /boot/nz-no-packages ] && { echo off-marker > /run/nz/packages-state; return 1; }
+	modprobe overlay 2>/dev/null
+	grep -qw overlay /proc/filesystems || { echo "packages: no overlay filesystem in this kernel" > /dev/kmsg; return 1; }
+	for d in $PKDIRS; do
+		mkdir -p $PK/$d/upper $PK/$d/work 2>/dev/null || { packages_off "$PK/$d cannot be made or read"; return 1; }
+	done
+	cmp -s /etc/nz-release $PK/base-id 2>/dev/null || rebase
+	for d in $PKDIRS; do
+		mount -t overlay -o lowerdir=/$d,upperdir=$PK/$d/upper,workdir=$PK/$d/work nz-packages /$d || {
+			echo "packages: overlay for /$d failed" > /dev/kmsg; echo failed > /run/nz/packages-state; return 1; }
+	done
+	# Never start into a package layer that cannot be read: every program would fail.
+	# (Reads the merged directories, which reads the layer's own directories too.)
+	for d in $PKDIRS; do
+		ls /$d > /dev/null 2>&1 || { packages_off "/$d cannot be read"; return 1; }
+	done
+	[ -x /bin/busybox ] && /bin/busybox true 2>/dev/null || { packages_off "/bin does not work"; return 1; }
+	echo on > /run/nz/packages-state
+	if [ -e /run/nz/data-repaired ]; then
+		say "Storage was repaired. If an app fails, install it again in the Store."
+	fi
+}
+packages_off() {
+	for d in var/dpkg-db sbin bin lib opt etc usr; do umount -l /$d 2>/dev/null; done
+	echo damaged > /run/nz/packages-state
+	echo "packages: layer left out: $1" > /dev/kmsg
+	say "Installed software is damaged and was left out."
+	say "Restart once; if this stays, erase data in Options."
 }
 
 case "$1" in
 start)
 	mkdir -p /run/nz
 	say "NimbleZero starting..."
-	t=$(nz-growpart --type $DISK 3 2>/dev/null)
-	if [ "$t" = da ]; then adopt_or_format
-	elif [ "$t" = 83 ] && [ -e /boot/nz-reset-data ]; then
+	: > /run/nz/data-format.log
+	t=$(nz-growpart --type $DISK $PART 2>/dev/null)
+	if [ "$t" = 83 ] && [ -e /boot/nz-reset-data ]; then
 		# erase requested: back to "needs formatting" first, so a power cut repeats the job
-		nz-growpart --settype $DISK 3 da > /run/nz/data-format.log 2>&1 && adopt_or_format
+		echo "reset requested (nz-reset-data)" >> /run/nz/data-format.log
+		nz-growpart --settype $DISK $PART da >> /run/nz/data-format.log 2>&1 && t=da
 	fi
-	if [ "$(nz-growpart --type $DISK 3 2>/dev/null)" != 83 ] ||
+	[ "$t" = da ] && first_start
+	[ "$(nz-growpart --type $DISK $PART 2>/dev/null)" = 83 ] && check_data
+	if [ "$(nz-growpart --type $DISK $PART 2>/dev/null)" != 83 ] ||
 	   ! mount -t ext4 -o rw,noatime,commit=5 $DEV /data 2>/dev/null; then
-		# never repair in the boot path: a long fsck with a blank screen looks like a hang
 		mount -t tmpfs -o size=48m,mode=0755 tmpfs /data
 		: > /run/nz/data-volatile
 		echo "nz-data: data partition unusable, /data is in RAM - nothing will persist" > /dev/kmsg
@@ -106,12 +209,14 @@ start)
 	fi
 	# the default user's home (a data partition kept from an older image may not have it)
 	if [ ! -d /home/zero ]; then mkdir -p /home/zero/.config && chown -R 1000:1000 /home/zero; fi
+	packages_overlay
 	# saved screen brightness
 	b=$(cat /data/etc/nz/brightness 2>/dev/null)
 	case "$b" in ''|*[!0-9]*) ;; *) for f in /sys/class/backlight/*/brightness; do [ -e "$f" ] && echo "$b" > "$f" 2>/dev/null; done ;; esac
 	;;
 stop)
 	sync
+	for d in var/dpkg-db sbin bin lib opt etc usr; do umount -l /$d 2>/dev/null; done
 	umount /home /root /var/lib 2>/dev/null
 	umount /data 2>/dev/null || mount -o remount,ro /data 2>/dev/null
 	;;

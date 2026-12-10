@@ -15,7 +15,7 @@ Raw data: `results/compat/deb-inspection.json`, `results/compat/lifecycle/`.
 | Format | `.deb`, `Architecture: arm64`, zstd-compressed members |
 | Payload | one self-contained ELF + assets under `/usr/share/APPLaunch/…`, one `.desktop` file in `/usr/share/APPLaunch/applications/` |
 | Linked libraries | only `libc`, `libm`, `libstdc++`, `libgcc_s` (LVGL etc. are linked statically); Music also `libz` |
-| Symbol versions | at most `GLIBC_2.38`, `GLIBCXX_3.4.32` -> satisfied by glibc 2.41 / gcc 14 in this OS |
+| Symbol versions | at most `GLIBC_2.38`, `GLIBCXX_3.4.32` -> satisfied by glibc 2.41 / gcc 15 in this OS |
 | Maintainer scripts | none |
 | Display / input | fbdev (`/dev/fb_lcd`, `/dev/fb0`) and evdev |
 | Audio | miniaudio: tries `libpulse.so.0` at run time, falls back to ALSA |
